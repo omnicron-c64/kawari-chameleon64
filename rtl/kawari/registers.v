@@ -598,9 +598,11 @@ always @(posedge clk_dot4x) begin : vram_port
     reg [2:0] tg0, tg1;
     reg [15:0] ad0, ad1;
     reg [1:0] v6;                       // co-processor reads void this clock
+    reg [2:0] st;                       // the copy (tag) a read result is stored to this clock
     qn = wq_n; un = wq_un; fn = if_n; ip = wq_is; drop = 1'b0;
     pend = rd_pend & ~rd_done; done = 6'd0;
     v6 = 2'd0;
+    st = 3'd0;
 `ifdef CPU_COPROC_ENABLED
     cpu_rdone <= 1'b0;
     cpu_racc  <= 1'b0;
@@ -634,6 +636,7 @@ always @(posedge clk_dot4x) begin : vram_port
             wq_rd <= wq_rd + (pr0 ? 3'd2 : 3'd1);
             qn = qn - (pr0 ? 4'd2 : 4'd1);
         end else if (!dc0 && !(w_en && w_addr == ad0)) begin
+            st = tg0;
             case (tg0)
             3'd1: begin ec_addr <= ad0; ec_data <= vram_pa_q; ec_valid <= 1'b1; end
             3'd2: begin p1_addr <= ad0; p1_data <= vram_pa_q; p1_valid <= 1'b1; end
@@ -674,11 +677,16 @@ always @(posedge clk_dot4x) begin : vram_port
             ec_addr <= video_ram_addr_a;
             ec_data <= video_ram_data_in_a;
             ec_valid <= 1'b1;
-        end else if (ec_addr == w_addr) ec_data <= w_data;
-        if (p1_addr == w_addr) p1_data <= w_data;
-        if (p2_addr == w_addr) p2_data <= w_data;
-        if (bs_addr == w_addr) bs_data <= w_data;
-        if (bd_addr == w_addr) bd_data <= w_data;
+        end else if (ec_addr == w_addr && st != 3'd1) ec_data <= w_data;
+        // a copy given a new address by a read result this clock must not
+        // take a write to its old address (the result is for another byte;
+        // a read of w_addr itself is voided above). The blitter's dst
+        // read-ahead hit this: the next dst byte came back on the clock the
+        // previous one was written, and took that byte's value.
+        if (p1_addr == w_addr && st != 3'd2) p1_data <= w_data;
+        if (p2_addr == w_addr && st != 3'd3) p2_data <= w_data;
+        if (bs_addr == w_addr && st != 3'd4) bs_data <= w_data;
+        if (bd_addr == w_addr && st != 3'd5) bd_data <= w_data;
         if (fn != 2'd0 && ad0 == w_addr) dc0 = 1'b1;
         if (fn == 2'd2 && ad1 == w_addr) dc1 = 1'b1;
         if (vram_pa_addr == w_addr) odc = 1'b1;
