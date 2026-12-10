@@ -69,7 +69,8 @@ The **V2 build** (Turbo Chameleon 64 V2, `chameleon64v2/`) has not been tested o
 
 Put these in the root of the SD card:
 
-- **C64.ROM** (32 KB): C64 BASIC + KERNAL (16 KB) followed by the 1541 DOS ROM (16 KB). Not included.
+- **C64.ROM** (32 KB): C64 BASIC + KERNAL (16 KB) followed by the 1541 DOS ROM (16 KB). Not included:
+  build it, stock or JiffyDOS, with the [Chameleon ROM Tool](https://github.com/omnicron-c64/chameleon-romtool).
 - **KAWARI.CFG**: a blank 512-byte file from the release. The core loads it at start-up, and
   **Save Settings** writes to it. The firmware cannot create files, so it has to be there first; copy it
   under other names (e.g. `GAMES.CFG`) for more setups. A settings file keeps the menu settings, the
