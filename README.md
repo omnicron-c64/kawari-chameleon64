@@ -49,17 +49,42 @@ Chameleon C64 core, use c64-chameleon64.
   ([vicii-kawari-smb](https://github.com/randyrossi/vicii-kawari-smb), with its enhanced multicolor title
   screen) at full speed with music, and the Kawari version of **Elite**.
 
+### PAL and NTSC
+
+One core runs on both. At power-on it measures the C64's dot clock and sets itself up to match: the
+Kawari runs as a **6569 (PAL)** or a **6567R8 (NTSC)**, and the TOD clock and audio rate follow. There is
+no video-standard option to set. The USB debug window shows the result at `0x4000002F` (bit 0 = NTSC).
+
 ### Tested hardware
 
-So far the core has only been tested on **one PAL C64G** (with 8521 CIAs). The clock lock and the bus
-timing (when the core drives and samples the cartridge port within each cycle) were measured and tuned on
-that machine. Expect timing problems on:
+Tested on a **PAL C64G** (8521 CIAs) and an **NTSC C64 (board 250407)**. On both: the Kawari test and
+validation programs, the Christmas demo, the internal 1541, a real 1571 on the C64's serial port (V-MAX
+Arkanoid, Summer Games II) and settings files. The clock lock and the bus timing were tuned on the C64G.
+Older C64s and other board revisions, including shortboards, may need timing changes. Reports are
+welcome.
 
-- **NTSC** machines (different dot clock and line timing, not tested at all),
-- **older C64s and other board revisions**, including shortboards, whose bus timing and cartridge-port
-  signals can differ.
+The **V2 build** (Turbo Chameleon 64 V2, `chameleon64v2/`) has not been tested on hardware yet.
 
-Reports from other machines are welcome.
+## Setup and on-screen menu
+
+Put these in the root of the SD card:
+
+- **C64.ROM** (32 KB): C64 BASIC + KERNAL (16 KB) followed by the 1541 DOS ROM (16 KB). Not included.
+- **KAWARI.CFG**: a blank 512-byte file from the release. The core loads it at start-up, and
+  **Save Settings** writes to it. The firmware cannot create files, so it has to be there first; copy it
+  under other names (e.g. `GAMES.CFG`) for more setups. A settings file keeps the menu settings, the
+  scandoubler, a ROM loaded with F3 and the mounted disk image.
+
+The menu has two pages, **Video** (scandoubler effect, palette) and **System** (internal 1541 on/off,
+**drive ID 8-11**, disk write, turbo, REU size, Ultimate UCI). Changing the drive ID restarts the
+internal drive; the C64 keeps running. Load/Save Settings is one page to the right of the main menu.
+
+There are no SID, CIA, joystick, mouse, user port or tape options: the C64's own chips and ports are
+used.
+
+**Real drives** go on the **C64's own serial port**, not on the Chameleon's IEC socket (which this core
+does not use). They work alongside the internal 1541; give them a different ID, or switch the internal
+drive off.
 
 ## Building
 
@@ -71,7 +96,8 @@ cd chameleon64
 quartus_sh --flow compile c64_chameleon64
 ```
 
-(`chameleon64/build.sh` does the same on the author's build machine.) Flash
+(`chameleon64/build.sh` does the same on the author's build machine. The V2 project is in
+`chameleon64v2/` and needs Quartus Prime 18.1 Lite.) Flash
 `chameleon64/output_files/c64_chameleon64.rbf` with `chacocmd --flashrbf <slot>` after `chacocmd --start 0`,
 with the SD card removed.
 
