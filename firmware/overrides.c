@@ -1,4 +1,4 @@
-/* C64 on Chameleon V1.  The default autoboot() loads ROM_FILENAME (config.h):
+/* C64 on Chameleon V1.  autoboot() (below) loads KAWARI.CFG, then ROM_FILENAME (config.h):
    C64.ROM, 32 KB = C64 BASIC+KERNAL (16 KB) followed by the 1541 DOS ROM (16 KB).
 
    Ultimate Command Interface - DOS target ($01), served from the SD card.
@@ -20,6 +20,136 @@
 #include "menu.h"
 #include "diskimg.h"
 #include "configstring.h"
+#include "statusword.h"
+#include "settings.h"
+#include "romimg.h"
+
+/* ---- Settings files (.CFG on the SD card) ----
+   minfat cannot create files, so Save Settings overwrites an existing .CFG file
+   (at least 1 byte long; the release ships blank 512-byte files).  KAWARI.CFG is
+   loaded at boot: saving to it makes the current setup the default.
+   Sector layout: magic, version, status word (64 bits), scandoubler,
+   last ROM loaded with F3 (dir + 8.3 name), mounted drive image (dir + name).
+   A blank or foreign file has no magic and is ignored. */
+
+extern fileTYPE file;             /* romimg.c */
+extern const char *bootrom_name;  /* main.c */
+extern unsigned int statusword_high; /* statusword.c */
+
+#define CFG_MAGIC 0x4b415731   /* "KAW1" */
+#define CFG_VERSION 1
+
+struct kawcfg {
+	unsigned int magic, version;
+	unsigned int sw, swh, sd;
+	struct settings_blob rom, disk;
+};
+
+static struct settings_blob cur_rom, cur_disk;   /* what is in use now */
+
+static int is_rom(const char *fn)
+{
+	return fn && fn[8] == 'R' && fn[9] == 'O' && fn[10] == 'M';
+}
+
+void coretoconfig(char *buf)
+{
+	struct kawcfg *c = (struct kawcfg *)buf;
+	memset(buf, 0, 512);
+	c->magic = CFG_MAGIC;
+	c->version = CFG_VERSION;
+	c->sw = statusword;
+	c->swh = statusword_high;
+	c->sd = scandouble;
+	c->rom = cur_rom;
+	c->disk = cur_disk;
+}
+
+int configtocore(char *buf)
+{
+	struct kawcfg *c = (struct kawcfg *)buf;
+	if (c->magic != CFG_MAGIC)
+		return 0;
+	statusword = c->sw;
+	statusword_high = c->swh;
+	sendstatus();
+	SetScandouble(c->sd);
+	cur_rom = c->rom;      /* copied out: loading the ROM reuses sector_buffer */
+	cur_disk = c->disk;
+	return 1;
+}
+
+/* 1 = settings applied, 2 = and a ROM was loaded from them */
+int loadsettings(const char *filename)
+{
+	struct settings_blob disk;
+	int r = 1, custom = cur_rom.filename[0];
+	if (!FileOpen(&file, filename) || !FileReadSector(&file, sector_buffer))
+		return 0;
+	if (!configtocore(sector_buffer))
+		return 0;
+	disk = cur_disk;
+	romtype = 3;                                  /* the F3 slot; a ROM load resets the core */
+	if (cur_rom.filename[0]) {
+		if (settings_loadblob(&cur_rom, 0))
+			r = 2;
+		else
+			cur_rom.filename[0] = 0;
+	}
+	if (r != 2 && custom)                         /* back to the default ROM */
+		LoadROM(bootrom_name);
+	if (disk.filename[0] && !settings_loadblob(&disk, '0'))
+		disk.filename[0] = 0;
+	cur_disk = disk;
+	return r;
+}
+
+int savesettings(const char *filename)
+{
+	if (FileOpen(&file, filename)) {
+		coretoconfig(sector_buffer);
+		return FileWriteSector(&file, sector_buffer);
+	}
+	return 0;
+}
+
+int loadimage(char *filename, int unit)
+{
+	int r = 0;
+	switch (unit) {
+	case 0:
+		r = LoadROM(filename);
+		if (r && is_rom(filename))
+			settings_storeblob(&cur_rom, filename);
+		break;
+	case '0':
+		diskimg_mount(0, 0);
+		cur_disk.filename[0] = 0;
+		if (filename && (r = diskimg_mount(filename, 0)))
+			settings_storeblob(&cur_disk, filename);
+		break;
+	case 'S':
+		r = loadsettings(filename);
+		break;
+	case 'T':
+		r = savesettings(filename);
+		break;
+	}
+	return r;
+}
+
+char *autoboot()
+{
+	char *result = 0;
+	romtype = 0;
+	if (loadsettings(CONFIG_SETTINGS_FILENAME) != 2) {
+		romtype = 0;
+		if (!LoadROM(bootrom_name))
+			result = "ROM loading failed";
+	}
+	return result;
+}
+
 
 #define UCI_FILE_REU 0xc2   /* ioctl index of the REU loader in the core */
 

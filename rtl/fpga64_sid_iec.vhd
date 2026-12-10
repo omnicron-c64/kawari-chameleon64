@@ -1375,7 +1375,8 @@ div1m: process(clk32)          -- this process divides 32 MHz to 1MHz (ce pulse 
 	end process;
 	
 	-- Video modes
-	ntscMode <= ntscInitMode xor ntscModeInvert;
+	-- PAL/NTSC is measured from the real C64's clock; the video key no longer flips it
+	ntscMode <= ntscInitMode;
 	process(clk32)
 	begin
 		if rising_edge(clk32) then

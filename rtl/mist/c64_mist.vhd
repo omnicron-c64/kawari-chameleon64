@@ -198,20 +198,20 @@ begin
 end function;
 
 function ST1541 return string is
-variable s: string(1 to DRIVE_N*47);
+variable s: string(1 to DRIVE_N*50);
 begin
 	for i in 0 to DRIVE_N-1 loop
-		--P3Oab(cd,ef,gh)...
-		s(i*47+1 to i*47+47):="P3O"&character'val(i*2+97)&character'val(i*2+98)&",Drive "&character'val(i+56)&",Enable,Enable if mounted,Disable;";
+		--P2Oab(cd,ef,gh)...
+		s(i*50+1 to i*50+50):="P2O"&character'val(i*2+97)&character'val(i*2+98)&",1541 drive,Enable,Enable if mounted,Disable;";
 	end loop;
 	return s;
 end function;
 
 function MT1541 return string is
-variable s: string(1 to DRIVE_N*25);
+variable s: string(1 to DRIVE_N*27);
 begin
 	for i in 0 to DRIVE_N-1 loop
-		s(i*25+1 to i*25+25):="S"&character'val(i+48)&"U,D64G64,Mount Drive "&character'val(i+56)&";";
+		s(i*27+1 to i*27+27):="S"&character'val(i+48)&"U,D64G64,Mount 1541 disk;";
 	end loop;
 	return s;
 end function;
@@ -219,38 +219,24 @@ end function;
 constant CONF_STR : string := 
 	"C64;;"&
 	MT1541&
-	"F2,CRTPRGTAPREU,Load PRG/CRT/TAP/REU;"& --2
+	"F2,CRTPRGREU,Load PRG/CRT/REU;"& --2
 	"F3,ROM,Load C64/1541 ROM;"& --3
 	"F5,VPL,Load Palette (.vpl);"&
-	"F4pIDX,IDX,Open TAP index;"& --2
 	SEP&
-	"TH,Play/Stop TAP;"&
-	SEP&
-	"P1,Profiles;"&
-	"P1I,PAL Breadbin,0x00002000,0xc000e014;"&
-	"P1I,NTSC Breadbin,0x0002004,0xc000e014;"&
-	"P1I,PAL C64C,0x80006010,0xc000e014;"&
-	"P1I,NTSC C64C,0x80006014,0xc000e014;"&
-	"P2,Video & Audio;"&
-	"P2O89,Scandoubler Fx,None,CRT 25%,CRT 50%,CRT 75%;"&
-	"P2O2,Video standard,PAL,NTSC;"&
-	"P2OUV,VIC-II variant,656x,856x,early 856x;"&
-	"P2OI,Tape sound,Off,On;"&
-	"P2OJ,Tape progress,Off,On;"&
-	"P2ODF,SID,6581 Mono,6581 Stereo,8580 Mono,8580 Stereo,Pseudo Stereo;"&
-	"P2O6,Audio filter,On,Off;"&
-	"P2OXZ,Palette,Colodore,Ultimate,Pepto-PAL,Vice,Vice6569R1,Vice6569R5,Vice8565R2,Lemon64;"&
-	"P3,System;"&
-	"P3O3,Joysticks,Normal,Swapped;"&
-	"P3OST,Mouse,Off,Port 1,Port 2;"&
-	"P3OW,Mouse Type,1351,Neos;"&
+	-- Cartridge core: the real C64's SID, CIAs, joystick ports, user port and
+	-- cassette port are used, and PAL/NTSC is measured, so there are no profiles
+	-- and no SID, audio filter, CIA, joystick swap, mouse, user port, tape or
+	-- video standard options. The Kawari's own settings are in its registers.
+	"P1,Video;"&
+	"P1O89,Scandoubler Fx,None,CRT 25%,CRT 50%,CRT 75%;"&
+	"P1OXZ,Palette,Colodore,Ultimate,Pepto-PAL,Vice,Vice6569R1,Vice6569R5,Vice8565R2,Lemon64;"&
+	"P2,System;"&
 	ST1541&
-	"P3OG,Disk Write,Enable,Disable;"&
-	"P3OQR,Userport,4-player IF,UART,UP9600;"&
-	"P3O4,CIA Model,6256,8521;"&
-	"P3OAB,Turbo 2x,Off,Software ($D030/31),On;"&
-	"P3OKM,REU,Off,512K,1MB,2MB,4MB,8MB,16MB;"&
-	"P3Oi,Ultimate UCI,Off,On;"&
+	"P2OQR,Drive ID,8,9,10,11;"&
+	"P2OG,Disk Write,Enable,Disable;"&
+	"P2OAB,Turbo 2x,Off,Software ($D030/31),On;"&
+	"P2OKM,REU,Off,512K,1MB,2MB,4MB,8MB,16MB;"&
+	"P2Oi,Ultimate UCI,Off,On;"&
 	SEP&
 	"T1,Reset;"&
 	"Tj,Full Reset (VIC-II too);"&
@@ -629,7 +615,9 @@ end component progressbar;
 	signal st_mouse_neos       : std_logic;                    -- status(32)
 	signal st_vic_variant      : std_logic_vector(1 downto 0); -- status(31 downto 30)
 	signal st_mouse_port       : std_logic_vector(1 downto 0); -- status(29 downto 28)
-	signal st_user_port        : std_logic_vector(1 downto 0); -- status(27 downto 26)
+	signal st_user_port        : std_logic_vector(1 downto 0); -- (removed)
+	signal st_drive_id         : std_logic_vector(1 downto 0); -- status(27 downto 26)
+	signal drv_id_d            : std_logic_vector(1 downto 0) := "00";
 	signal st_midi             : std_logic_vector(2 downto 0); -- status(23 downto 25)
 	signal st_reu              : std_logic_vector(2 downto 0); -- status(22 downto 20)
 	signal st_tape_progress    : std_logic;                    -- status(19)
@@ -729,6 +717,11 @@ end component progressbar;
 	signal ntsc_init_mode_d: std_logic;
 	signal ntsc_init_mode_d2: std_logic;
 	signal ntsc_init_mode_d3: std_logic;
+	signal ntsc_div   : unsigned(15 downto 0) := (others => '0');
+	signal ntsc_win   : std_logic := '0';
+	signal ntsc_win_s : std_logic_vector(2 downto 0) := "000";
+	signal ntsc_cnt   : unsigned(17 downto 0) := (others => '0');
+	signal ntsc_det   : std_logic := '0';   -- the real C64 is NTSC (measured)
 
 	signal rom_ce : std_logic;
 	signal c64_rom_addr : unsigned(15 downto 0);
@@ -928,26 +921,27 @@ begin
 	st_drive(2)         <= status(41 downto 40);
 	st_drive(1)         <= status(39 downto 38);
 	st_drive(0)         <= status(37 downto 36);
-	st_mouse_neos       <= status(32);
-	st_vic_variant      <= status(31 downto 30);
-	st_mouse_port       <= status(29 downto 28);
-	st_user_port        <= status(27 downto 26);
+	st_mouse_neos       <= '0';   -- options removed (cartridge core), see CONF_STR
+	st_vic_variant      <= "00";
+	st_mouse_port       <= "00";
+	st_user_port        <= "00";
+	st_drive_id         <= status(27 downto 26);   -- internal drive ID: 8, 9, 10, 11
 	st_midi             <= "000"; -- MIDI removed
 	st_uci              <= status(44);
 	st_reu              <= status(22 downto 20);
-	st_tape_progress    <= status(19);
-	st_tape_sound       <= status(18);
-	st_tap_play_btn     <= status(17);
+	st_tape_progress    <= '0';
+	st_tape_sound       <= '0';
+	st_tap_play_btn     <= '0';
 	st_disk_readonly    <= status(16);
-	st_sid_mode         <= status(15 downto 13);
+	st_sid_mode         <= "000";
 	st_turbo            <= status(11 downto 10);
 	st_scandoubler_fx   <= status(9 downto 8);
-	st_audio_filter_off <= status(6);
+	st_audio_filter_off <= '0';
 	st_palette          <= unsigned(status(35 downto 33));
 	st_detach_cartdrige <= status(5);
-	st_cia_mode         <= status(4);
-	st_swap_joystick    <= status(3);
-	st_ntsc             <= status(2);
+	st_cia_mode         <= '0';
+	st_swap_joystick    <= '0';
+	st_ntsc             <= status(2);   -- not in the OSD; only shown in debug $2F
 	st_full_reset       <= status(45) or not C64_FULL_RESET_N;
 	-- the real C64's /RESET follows every C64 reset (button, OSD, cartridge load);
 	-- reset_n stays low until the real chips have had real_rst_cnt ticks of reset
@@ -1223,13 +1217,19 @@ begin
 			end if;
 
 			-- start RAM erasing
-			if erasing='0' and force_erase = '1' then
+			-- (not during a download: the boot ROM download shares ioctl_load_addr)
+			if erasing='0' and force_erase = '1' and ioctl_download = '0' then
 				erasing <='1';
 				ioctl_load_addr <= (others => '0');
 			end if;
 
 			-- RAM erasing control
-			if erasing = '1' and mist_cycle = '1' and mist_cycleD = '1' then
+			-- a download that starts while erasing wins (NTSC black screen: the erase
+			-- overwrote the boot ROM as it arrived)
+			if erasing = '1' and ioctl_download = '1' then
+				erasing <= '0';
+				ioctl_ram_wr <= '0';
+			elsif erasing = '1' and mist_cycle = '1' and mist_cycleD = '1' and ioctl_download = '0' then
 				ioctl_bs <= "01";
 				-- erase up to 0xFFFF
 				if ioctl_load_addr(16 downto 0) = '1'&x"0000" then
@@ -1310,7 +1310,30 @@ begin
 	-- don't enable pll reconfig until the initial ROM loaded or in middle of a download
 	pll_reconfig_ena <= not ioctl_download and rom_loaded;
 
-	ntsc_init_mode <= st_ntsc;
+	-- PAL/NTSC comes from the real C64: its dot clock drives clk_c64 (PAL 31.52 MHz,
+	-- NTSC 32.72 MHz). Count clk_c64 ticks per 65536 ticks of the Chameleon's own
+	-- 32.000 MHz clock: PAL ~64550, NTSC ~67010. The OSD setting is not used, so
+	-- the Kawari model (6569 / 6567R8), drive speed and TOD always match the machine.
+	process(clk32)
+	begin
+		if rising_edge(clk32) then
+			ntsc_div <= ntsc_div + 1;
+			if ntsc_div = x"FFFF" then ntsc_win <= not ntsc_win; end if;
+		end if;
+	end process;
+	process(clk_c64)
+	begin
+		if rising_edge(clk_c64) then
+			ntsc_win_s <= ntsc_win_s(1 downto 0) & ntsc_win;
+			if ntsc_win_s(2) /= ntsc_win_s(1) then
+				if ntsc_cnt > 65536 then ntsc_det <= '1'; else ntsc_det <= '0'; end if;
+				ntsc_cnt <= (others => '0');
+			else
+				ntsc_cnt <= ntsc_cnt + 1;
+			end if;
+		end if;
+	end process;
+	ntsc_init_mode <= ntsc_det;
 
 	pll_rom_pal : entity work.rom_reconfig_pal
 	port map(
@@ -1551,7 +1574,7 @@ begin
 		aright => AUDIO_R
 	);
 
-	c64_clk_rate <= 31520000 when st_ntsc = '0' else 32720000;
+	c64_clk_rate <= 31520000 when ntsc_det = '0' else 32720000;
 	my_i2s : i2s
 	port map (
 		clk => clk_c64,
@@ -1901,6 +1924,11 @@ begin
 			if reset_cnt /= 0 then
 				reset_cnt := reset_cnt - 1;
 			end if;
+			-- a new drive ID takes effect at once: the drive restarts with it
+			drv_id_d <= st_drive_id;
+			if drv_id_d /= st_drive_id then
+				reset_cnt := 100000;
+			end if;
 		end if;
 
 		if reset_cnt = 0 then
@@ -1996,7 +2024,7 @@ begin
 		clk32 => clk32,
 		reset => c1541_reset_x,
 		enable => st_drive(i),
-		ds => std_logic_vector(to_unsigned(i,2)),
+		ds => std_logic_vector(unsigned(st_drive_id) + to_unsigned(i,2)),   -- OSD drive ID (8-11)
 
 		c1541rom_clk => clk_c64,
 		c1541rom_addr => ioctl_addr(13 downto 0),
@@ -2174,6 +2202,8 @@ begin
 							dbg_rd <= std_logic_vector(dbg_kaw(39 downto 32));
 						elsif DBG_ADDR(7 downto 0) = x"02" then
 							dbg_rd <= std_logic_vector(dbg_cpu_io);
+						elsif DBG_ADDR(7 downto 0) = x"2F" then
+							dbg_rd <= "000000" & st_ntsc & ntsc_det;   -- old OSD NTSC bit, measured NTSC
 						elsif DBG_ADDR(7 downto 0) = x"03" then
 							dbg_rd <= cart_attached & exrom & game & "00000";
 						elsif DBG_ADDR(0) = '0' then

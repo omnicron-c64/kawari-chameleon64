@@ -28,3 +28,12 @@ set_multicycle_path -to [get_ports {red[*] grn[*] blu[*] hsync_n vsync_n}] -hold
 
 # Audio is a 1-bit sigma-delta stream.
 set_false_path -to [get_ports {sigma_l sigma_r}]
+
+# The docking-station dot-clock detector samples the C64 dot clock asynchronously
+# (two registers, edge detect). Quartus times it from the dot clock's derived base
+# clock, which the port-based false path above (or in the board file) misses.
+foreach clkname {dotclock_n dotclk_n} {
+	if {[llength [get_clocks -nowarn $clkname]] > 0} {
+		set_false_path -from [get_clocks $clkname] -to [get_registers {*myDockingStation|dotclock_n_reg}]
+	}
+}

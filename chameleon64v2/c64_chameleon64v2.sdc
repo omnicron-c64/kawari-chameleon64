@@ -56,3 +56,12 @@ set_output_delay -clock altera_reserved_tck 3 altera_reserved_tdo
 # The docking-station logic samples the dot clock as data (synchronised); the dot
 # clock is also the guest PLL's reference clock. Same path as on V1.
 set_false_path -from [get_ports {dotclk_n}] -to [get_registers {*myDockingStation|dotclock_n_reg}]
+
+# The docking-station dot-clock detector samples the C64 dot clock asynchronously
+# (two registers, edge detect). Quartus times it from the dot clock's derived base
+# clock, which the port-based false path above (or in the board file) misses.
+foreach clkname {dotclock_n dotclk_n} {
+	if {[llength [get_clocks -nowarn $clkname]] > 0} {
+		set_false_path -from [get_clocks $clkname] -to [get_registers {*myDockingStation|dotclock_n_reg}]
+	}
+}

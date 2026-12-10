@@ -4,7 +4,7 @@ PROJECT=c64
 PROJECTPATH=./
 PROJECTTOROOT=../
 BOARD=
-ROMSIZE1=8192
+ROMSIZE1=16384
 ROMSIZE2=8192
 
 # Prevent MiST / MiSTer targets being built if the user supplied the BOARDS variable when invoking make.
