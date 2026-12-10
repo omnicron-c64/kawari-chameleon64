@@ -69,12 +69,27 @@ The **V2 build** (Turbo Chameleon 64 V2, `chameleon64v2/`) has not been tested o
 
 Put these in the root of the SD card:
 
-- **C64.ROM** (32 KB): C64 BASIC + KERNAL (16 KB) followed by the 1541 DOS ROM (16 KB). Not included:
-  build it, stock or JiffyDOS, with the [Chameleon ROM Tool](https://github.com/omnicron-c64/chameleon-romtool).
+- **C64.ROM** (32 KB): C64 BASIC (8 KB), KERNAL (8 KB) and the 1541 DOS ROM (16 KB). Not included;
+  see *Creating C64.ROM* below.
 - **KAWARI.CFG**: a blank 512-byte file from the release. The core loads it at start-up, and
   **Save Settings** writes to it. The firmware cannot create files, so it has to be there first; copy it
   under other names (e.g. `GAMES.CFG`) for more setups. A settings file keeps the menu settings, the
   scandoubler, a ROM loaded with F3 and the mounted disk image.
+
+### Creating C64.ROM
+
+Use the [Chameleon ROM Tool](https://github.com/omnicron-c64/chameleon-romtool) (Windows `.exe`; on Linux `sh build_linux.sh`) to make it:
+
+1. Pick **C64.ROM**, then **Commodore** or **JiffyDOS**.
+2. **Download stock ROMs** fetches the Commodore ROMs from zimmers.net. For JiffyDOS, buy the ROM
+   images from go4retro (**Buy JiffyDOS...** lists which ones), then **Import ROM files...**.
+   Every image is checked against known-good checksums.
+3. **Build set...** and save it to the root of the SD card as `C64.ROM`.
+
+You can keep more sets next to it, such as `C64JD.ROM` for JiffyDOS (up to 8 letters,
+then `.ROM`). Load one with **F3** ("Load C64/1541 ROM"); the core restarts with it. To keep it, use
+**Save Settings** (one page right of the main menu) to `KAWARI.CFG`: the settings file remembers
+the ROM set. Or rename the set you want to `C64.ROM`.
 
 The menu has two pages, **Video** (scandoubler effect, palette) and **System** (internal 1541 on/off,
 **drive ID 8-11**, disk write, turbo, REU size, Ultimate UCI). Changing the drive ID restarts the
