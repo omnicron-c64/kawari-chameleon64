@@ -79,6 +79,19 @@ module sprites(
            input hires_enabled,
            input hires_is_background_pixel,
 `endif
+`ifdef ENHANCED_SPRITES
+           // Enhanced sprites. See upstream doc/ENHANCED_SPRITES.md
+           // The plane data comes from hires_fetch_sdram and is valid on
+           // phi_phase_start_dav following an s-access half cycle.
+           input [7:0] sprite_enh,
+           input [7:0] sprite_plane1_data,
+           input [7:0] sprite_plane2_data,
+           // 3 bit pixel value of the active sprite, on the same
+           // delay schedule as active_sprite_d. Zero unless the pixel
+           // is an enhanced sprite pixel (an opaque enhanced pixel is
+           // never zero).
+           output reg [2:0] active_sprite_idx_d,
+`endif
            input imbc_clr,
            input immc_clr,
            input [6:0] sprite_dmachk1,
@@ -128,6 +141,108 @@ reg [31:0] sprite_pixels_shifting [0:`NUM_SPRITES-1];
 
 // Keeps track of mmc for mmc split effect on mmc_ff
 reg [7:0] sprite_mmc_next;
+
+`ifdef ENHANCED_SPRITES
+// Enhanced sprites (from upstream vicii-kawari e4bd4f2) are built to add
+// as little as possible to the legacy sprite logic:
+//
+// 1) The legacy shift register of an enhanced sprite is loaded with
+//    plane0 | plane1 | plane2 rather than plane 0. A set bit then means
+//    'pixel value is not 0' which is exactly what a set bit means for a
+//    legacy hires sprite (opaque). Shifting, x expansion, priority,
+//    collisions and active sprite selection are untouched.
+//
+// 2) The three raw plane bytes are also written to a small block ram
+//    (one 24 bit word per sprite data byte, 3 words per sprite). Only
+//    the one active (front most opaque) sprite needs its 3 bit pixel
+//    value, so it is looked up there once per pixel. sprite_pix_cnt
+//    tracks which of the 24 pixels each sprite last shifted out.
+//
+// 3) A sprite can still be showing its last pixel while the data for
+//    the next line is being fetched (it is halted on the pointer cycle
+//    but not deactivated until the 2nd dma cycle). So there are two
+//    copies (banks) of each sprite's words. The fetch writes to the
+//    bank that is not being shown and the sprite switches to it when
+//    its shifter resumes.
+reg [4:0] sprite_pix_cnt [0:`NUM_SPRITES-1];
+reg [4:0] active_pix1;
+reg [4:0] active_pix2;
+reg [2:0] active_sprite_idx3;
+reg [2:0] active_sprite_idx4;
+reg [2:0] active_sprite_idx5;
+reg [2:0] active_sprite_idx6;
+
+// Which bank each sprite is showing
+reg [7:0] sprite_bank;
+reg active_bank1;
+reg active_bank2;
+reg active_enh1;
+reg active_enh2;
+
+// {plane 2, plane 1, plane 0} indexed by {bank, sprite, data byte 0-2}
+// (Chameleon: a separate block RAM module; Quartus 13.1 built the
+// inferred 64x24 array from 1536 registers.)
+wire [23:0] sprite_line_q;
+reg [5:0] sprite_line_waddr;
+reg [23:0] sprite_line_wdata;
+reg sprite_line_we;
+
+// The byte the legacy logic shifts in for the current s-access
+wire sprite_s_access;
+wire [7:0] sprite_s_byte;
+wire sprite_s_enh;
+assign sprite_s_access = cycle_type == `VIC_HS1 || cycle_type == `VIC_LS2 ||
+                         cycle_type == `VIC_HS3;
+assign sprite_s_byte = (sprite_s_access && aec) ? last_bus : dbi8[7:0];
+// Multicolor always wins. No extra plane fetches on idle sprite cycles.
+assign sprite_s_enh = sprite_s_access && sprite_enh[sprite_cnt] &&
+                      !sprite_mmc[sprite_cnt];
+
+always @*
+begin
+    sprite_line_we = 1'b0;
+    sprite_line_waddr = {~sprite_bank[sprite_cnt], sprite_cnt, 2'b00};
+    sprite_line_wdata = {sprite_s_enh ? sprite_plane2_data : 8'b0,
+                         sprite_s_enh ? sprite_plane1_data : 8'b0,
+                         sprite_s_byte};
+    if (phi_phase_start_dav)
+        case (cycle_type)
+            `VIC_HS1, `VIC_HPI1: begin
+                sprite_line_we = 1'b1;
+                sprite_line_waddr[1:0] = 2'd0;
+            end
+            `VIC_LS2, `VIC_LPI2: begin
+                sprite_line_we = 1'b1;
+                sprite_line_waddr[1:0] = 2'd1;
+            end
+            `VIC_HS3, `VIC_HPI3: begin
+                sprite_line_we = 1'b1;
+                sprite_line_waddr[1:0] = 2'd2;
+            end
+            default: ;
+        endcase
+end
+
+// active_sprite2, active_bank2 and active_pix2 only change on dot_rising_1
+// so the word read here is stable well before the next dot_rising_1 where
+// it is used.
+sprite_line_ram64x24 sprite_line_ram(
+    .clk(clk_dot4x),
+    .we(sprite_line_we),
+    .waddr(sprite_line_waddr),
+    .wdata(sprite_line_wdata),
+    .raddr({active_bank2, active_sprite2[2:0], active_pix2[4:3]}),
+    .q(sprite_line_q));
+
+// Pixel value of the sprite in active_sprite2. Bit 7 of a byte is the
+// left most pixel. Forced to zero if the sprite is not being shown as
+// an enhanced sprite.
+wire [2:0] active_sprite_idx2;
+assign active_sprite_idx2 = active_enh2 ?
+                            {sprite_line_q[{2'b10, ~active_pix2[2:0]}],
+                             sprite_line_q[{2'b01, ~active_pix2[2:0]}],
+                             sprite_line_q[{2'b00, ~active_pix2[2:0]}]} : 3'b0;
+`endif
 
 // Sprite X is delayed by 2 pixels to split sprites properly
 reg [8:0] sprite_x_d[0:`NUM_SPRITES - 1];
@@ -349,8 +464,15 @@ begin
                 sprite_halt[prev_sprite_cnt] = `TRUE;
                 sprite_pixels_shifting[prev_sprite_cnt] <= 32'b0;
             end else if (cycle_bit == `SPRITE_PIXEL_7 &&
-                         (prev_cycle_type == `VIC_HS3 || prev_cycle_type == `VIC_HPI3))
+                         (prev_cycle_type == `VIC_HS3 || prev_cycle_type == `VIC_HPI3)) begin
                 sprite_halt[prev_sprite_cnt] = `FALSE;
+`ifdef ENHANCED_SPRITES
+                // All three bytes of the next line have been fetched.
+                // Switch to them. The next pixel shifted out is pixel 0.
+                sprite_bank[prev_sprite_cnt] = ~sprite_bank[prev_sprite_cnt];
+                sprite_pix_cnt[prev_sprite_cnt] = 5'd31;
+`endif
+            end
 
             // When xpos matches sprite_x, turn on the shifter
             // As noted above, we actually trigger the active flag
@@ -413,6 +535,9 @@ begin
                             sprite_pri1[n] <= sprite_pri[n];
                             if (sprite_xe_ff[n]) begin
                                 sprite_pixels_shifting[n] <= {sprite_pixels_shifting[n][30:0], 1'b0};
+`ifdef ENHANCED_SPRITES
+                                sprite_pix_cnt[n] = sprite_pix_cnt[n] + 5'd1;
+`endif
                             end
                             if (sprite_xe[n])
                                 sprite_xe_ff[n] = !sprite_xe_ff[n];
@@ -429,6 +554,14 @@ begin
                     end
                 end
             end
+`ifdef ENHANCED_SPRITES
+            // Which of its 24 pixels the active sprite is showing
+            active_pix1 = sprite_pix_cnt[active_sprite1[2:0]];
+            active_bank1 = sprite_bank[active_sprite1[2:0]];
+            // Multicolor always wins
+            active_enh1 = sprite_enh[active_sprite1[2:0]] &&
+                          !sprite_mmc_next[active_sprite1[2:0]];
+`endif
 
 // For some reason, EFINIX does not like this delay logic
 // in a separate process block.  It 'sees' the cur pixel
@@ -485,6 +618,16 @@ begin
         // overlaps with dot_rising_1 above.
         if (phi_phase_start_dav) begin
             case (cycle_type)
+`ifdef ENHANCED_SPRITES
+                // An enhanced sprite shifts in the OR of its three planes
+                // so a set bit means a non zero pixel value. The planes
+                // themselves go to sprite_line_ram. See notes at top.
+                `VIC_HS1, `VIC_LS2, `VIC_HS3:
+                   sprite_pixels_shifting[sprite_cnt] <=
+                       {sprite_pixels_shifting[sprite_cnt][23:0],
+                        sprite_line_wdata[7:0] | sprite_line_wdata[15:8] |
+                        sprite_line_wdata[23:16]};
+`else
                 `VIC_HS1, `VIC_LS2, `VIC_HS3:
                    if (!aec)
                        sprite_pixels_shifting[sprite_cnt] <=
@@ -492,6 +635,7 @@ begin
                    else
                        sprite_pixels_shifting[sprite_cnt] <=
                            {sprite_pixels_shifting[sprite_cnt][23:0], last_bus};
+`endif
                 // Apparently, the VIC always reads into sprite registers even
                 // when the cycle is idle. Without this, errata by emulamers
                 // part 3 does not work.
@@ -542,6 +686,17 @@ begin
             active_sprite5 <= active_sprite4;
             active_sprite6 <= active_sprite5;
             active_sprite_d <= active_sprite6;
+
+`ifdef ENHANCED_SPRITES
+            active_pix2 <= active_pix1;
+            active_bank2 <= active_bank1;
+            active_enh2 <= active_enh1;
+            active_sprite_idx3 <= active_sprite_idx2;
+            active_sprite_idx4 <= active_sprite_idx3;
+            active_sprite_idx5 <= active_sprite_idx4;
+            active_sprite_idx6 <= active_sprite_idx5;
+            active_sprite_idx_d <= active_sprite_idx6;
+`endif
         end
 end
 `endif
@@ -651,4 +806,44 @@ always @(posedge clk_dot4x)
         end
     end
 
+endmodule
+
+// Enhanced sprite line RAM (Chameleon): 64 x 24 simple dual port block RAM
+// with a registered read, as an explicit altsyncram for Quartus 13.1.
+module sprite_line_ram64x24(
+    input clk,
+    input we,
+    input [5:0] waddr,
+    input [23:0] wdata,
+    input [5:0] raddr,
+    output [23:0] q);
+`ifdef VERILATOR
+reg [23:0] m [0:63];
+reg [23:0] q_r;
+always @(posedge clk) begin
+    if (we) m[waddr] <= wdata;
+    q_r <= m[raddr];
+end
+assign q = q_r;
+`else
+altsyncram #(
+    .operation_mode("DUAL_PORT"),
+    .width_a(24), .widthad_a(6), .numwords_a(64),
+    .width_b(24), .widthad_b(6), .numwords_b(64),
+    .outdata_reg_b("UNREGISTERED"),
+    .address_reg_b("CLOCK0"),
+    .rdcontrol_reg_b("CLOCK0"),
+    .read_during_write_mode_mixed_ports("DONT_CARE"),
+    .lpm_type("altsyncram"),
+    .ram_block_type("AUTO"),
+    .power_up_uninitialized("FALSE")
+) ram (
+    .clock0(clk),
+    .wren_a(we), .address_a(waddr), .data_a(wdata),
+    .address_b(raddr), .q_b(q),
+    .aclr0(1'b0), .aclr1(1'b0), .addressstall_a(1'b0), .addressstall_b(1'b0),
+    .byteena_a(1'b1), .byteena_b(1'b1), .clock1(1'b1), .clocken0(1'b1),
+    .clocken1(1'b1), .clocken2(1'b1), .clocken3(1'b1), .data_b({24{1'b1}}),
+    .eccstatus(), .q_a(), .rden_a(1'b1), .rden_b(1'b1), .wren_b(1'b0));
+`endif
 endmodule

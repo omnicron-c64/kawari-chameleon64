@@ -203,6 +203,22 @@ module registers
            output reg [7:0] hires_cursor_hi,
            output reg [7:0] hires_cursor_lo,
 `endif
+`ifdef ENHANCED_SPRITES
+           // The enhanced sprite registers (0xe0-0xef) are held in
+           // vicii.v rather than here. write_ram is elaborated once per
+           // call site so registers written directly from it get a copy
+           // of their write logic for each one. Instead, a write is
+           // handed off as a one tick strobe.
+           output reg sprite_enh_wr = 1'b0,
+           output reg [3:0] sprite_enh_wr_addr,
+           output reg [7:0] sprite_enh_wr_data,
+           // One tick strobe to clear all enhanced sprite registers
+           output reg sprite_enh_rst = 1'b0,
+           // For read back only
+           input [7:0] sprite_enh_en,
+           input [63:0] sprite_enh_base_lo,
+           input [7:0] sprite_enh_base_hi,
+`endif
 `ifdef WITH_SPI
            output reg    spi_d = 1'b1,
            input         spi_q,
@@ -236,6 +252,7 @@ reg res;
 
 // Register Read/Write
 reg [5:0] addr_latched;
+wire is_port_2 = (addr_latched[5:0] == `VIDEO_MEM_2_VAL);
 reg addr_latch_done;
 
 `ifdef WITH_EXTENSIONS
@@ -883,6 +900,11 @@ end
 // Master process block for registers
 always @(posedge clk_dot4x)
 begin
+`ifdef ENHANCED_SPRITES
+    // One tick strobes. Set again below when needed.
+    sprite_enh_wr <= 1'b0;
+    sprite_enh_rst <= 1'b0;
+`endif
     handle_persist(rst_req);  // Chameleon: as icepi registers_scaled.v (no EEPROM: rst would hold itself)
 
     if (rst) begin
@@ -1118,6 +1140,9 @@ begin
             hires_color_base <= 4'b0000;
             hires_cursor_hi <= 8'b0;
             hires_cursor_lo <= 8'b0;
+`ifdef ENHANCED_SPRITES
+            sprite_enh_rst <= 1'b1;
+`endif
             spi_reg_activated <= 1'b0;
 `ifdef HAVE_EEPROM
             state_ctr_reset_for_read <= 1;
@@ -1390,30 +1415,21 @@ begin
                             dbo[7:0] <= port_hi_1;
                         `VIDEO_MEM_1_LO:
                             dbo[7:0] <= port_lo_1;
-                        `VIDEO_MEM_1_VAL:
+                        `VIDEO_MEM_1_VAL, `VIDEO_MEM_2_VAL:
                         begin
-                            // reg overlay or video mem
-                            port_selector <= 0;
+                            // reg overlay or video mem (one read_ram for
+                            // both ports, as upstream d9414f2)
+                            port_selector <= is_port_2;
                             read_ram(
                                 .overlay(flag_regs_overlay),
-                                .ram_lo(port_lo_1),
-                                .ram_hi(port_hi_1),
-                                .ram_idx(port_idx_1));
+                                .ram_lo(is_port_2 ? port_lo_2 : port_lo_1),
+                                .ram_hi(is_port_2 ? port_hi_2 : port_hi_1),
+                                .ram_idx(is_port_2 ? port_idx_2 : port_idx_1));
                         end
                         `VIDEO_MEM_2_HI:
                             dbo[7:0] <= port_hi_2;
                         `VIDEO_MEM_2_LO:
                             dbo[7:0] <= port_lo_2;
-                        `VIDEO_MEM_2_VAL:
-                        begin
-                            // reg overlay or video mem
-                            port_selector <= 1;
-                            read_ram(
-                                .overlay(flag_regs_overlay),
-                                .ram_lo(port_lo_2),
-                                .ram_hi(port_hi_2),
-                                .ram_idx(port_idx_2));
-                        end
                         /* 0x3F */ `VIDEO_MEM_FLAGS:
                             dbo[7:0] <= { 1'b0,
                                           flag_persist,
@@ -1731,14 +1747,15 @@ begin
                                 port_hi_1 <= dbi[7:0];
                             `VIDEO_MEM_1_LO:
                                 port_lo_1 <= dbi[7:0];
-                            `VIDEO_MEM_1_VAL:
+                            `VIDEO_MEM_1_VAL, `VIDEO_MEM_2_VAL:
                             begin
                                 // NOTE: Prior to 1.16, this included !overlay
                                 // flag too but prevented us from dma copying
                                 // into overlay regs from vram.  So was removed
                                 // should matter much but is a subtle diff.
+                                // One write_ram for both ports (upstream d9414f2).
                                 if (flag_port_1_func == 2'b11 &&
-                                    flag_port_2_func == 2'b11)
+                                    flag_port_2_func == 2'b11 && !is_port_2)
                                 begin
 `ifdef WITH_RAM
                                     // block copy or fill operation
@@ -1816,12 +1833,12 @@ begin
                                 end else begin
                                     // reg overlay or video mem
                                     // persistence lock must be open to allow
-                                    port_selector <= 0;
+                                    port_selector <= is_port_2;
                                     write_ram(
                                         .overlay(flag_regs_overlay),
-                                        .ram_lo(port_lo_1),
-                                        .ram_hi(port_hi_1),
-                                        .ram_idx(port_idx_1),
+                                        .ram_lo(is_port_2 ? port_lo_2 : port_lo_1),
+                                        .ram_hi(is_port_2 ? port_hi_2 : port_hi_1),
+                                        .ram_idx(is_port_2 ? port_idx_2 : port_idx_1),
                                         .data(dbi),
                                         .from_cpu(1'b1),
                                         .do_persist(flag_persist));
@@ -1835,20 +1852,6 @@ begin
                             end
                             `VIDEO_MEM_2_LO:
                                 port_lo_2 <= dbi[7:0];
-                            `VIDEO_MEM_2_VAL:
-                            begin
-                                // reg overlay or video mem
-                                // persistence lock must be open to allow
-                                port_selector <= 1;
-                                write_ram(
-                                    .overlay(flag_regs_overlay),
-                                    .ram_lo(port_lo_2),
-                                    .ram_hi(port_hi_2),
-                                    .ram_idx(port_idx_2),
-                                    .data(dbi),
-                                    .from_cpu(1'b1),
-                                    .do_persist(flag_persist));
-                            end
                             default:;
                         endcase
                     end
@@ -1879,7 +1882,6 @@ begin
             // Now we can do the write
             color_regs_pre_wr_a <= 1'b0;
             color_regs_wr_a <= 1'b1;
-            color_regs_aw <= 1'b1;
             case (color_regs_wr_nibble)
                 2'b00:
                     color_regs_data_in_a <= {color_regs_wr_value, color_regs_data_out_a[17:0]};
@@ -1903,7 +1905,6 @@ begin
             // Now we can do the write
             luma_regs_pre_wr_a <= 1'b0;
             luma_regs_wr_a <= 1'b1;
-            luma_regs_aw <= 1'b1;
             // 18-bits : llllllppppppppaaaa
             case (luma_regs_wr_nibble)
                 2'b00: //luma
@@ -1992,14 +1993,10 @@ begin
                     || video_ram_r2 || video_ram_aw
 `endif
 `ifdef CONFIGURABLE_RGB
-                    // _pre_wr_a: a write completing in this clock (its
-                    // _aw <= 1 is overridden by the clear above)
-                    || color_regs_r2 || color_regs_aw || color_regs_pre_wr_a
+                    || color_regs_r2 || color_regs_aw
 `endif
 `ifdef CONFIGURABLE_LUMAS
-                    // _pre_wr_a: a write completing in this clock (its
-                    // _aw <= 1 is overridden by the clear above)
-                    || luma_regs_r2 || luma_regs_aw || luma_regs_pre_wr_a
+                    || luma_regs_r2 || luma_regs_aw
 `endif
                ) begin
                 // Handle auto increment /decrement after port access
@@ -2478,6 +2475,9 @@ $display("blit next src line");
             hires_color_base <= 4'b0000;
             hires_cursor_hi <= 8'b0;
             hires_cursor_lo <= 8'b0;
+`endif
+`ifdef ENHANCED_SPRITES
+            sprite_enh_rst <= 1'b1;
 `endif
 `ifdef CONFIGURABLE_RGB
             color_regs_pre_wr_a <= 1'b0;

@@ -347,6 +347,17 @@
 // 1.20 enhanced legacy multicolor mode: 8 palettes of 4 colour indices
 `define EXT_REG_EXTENDED_PALETTE_START  8'hd0
 `define EXT_REG_EXTENDED_PALETTE_END    8'hdf
+// 1.20 enhanced (3 bitplane) sprites (upstream doc/ENHANCED_SPRITES.md).
+// Per sprite enable bits.
+`define EXT_REG_SPRITE_ENH              8'he0
+// Per sprite base for the extra bitplanes of an enhanced sprite. 9 bits
+// each: bit 8 of all sprites in BASE_MSB (one bit per sprite, like the
+// sprite x msb register), low 8 bits in BASE0-BASE7.
+`define EXT_REG_SPRITE_ENH_BASE_MSB     8'he1
+// 0xe2 - 0xe7 unused
+`define EXT_REG_SPRITE_ENH_BASE0        8'he8
+`define EXT_REG_SPRITE_ENH_BASE7        8'hef
+// 0xf0 - 0xff unused
 
 `ifdef WITH_CPU_COPROC
 `define CPU_COPROC_ENABLED 1
@@ -483,6 +494,10 @@
 `define CAP_PERSIST_BIT 6
 `define CAP_HIRES_BIT 7
 
+// CAP_HI
+`define CAP_COPROC_BIT 0
+`define CAP_ENH_SPRITES_BIT 1
+
 `ifdef GEN_RGB
 `define HAS_RGB_CAP 1'b1
 `else
@@ -510,7 +525,7 @@
 `define HAS_CONFIG_RGB_CAP 1'b0
 `endif
 
-`ifdef CONFIGURABLE_LUMA
+`ifdef CONFIGURABLE_LUMAS
 `define HAS_CONFIG_LUMA_CAP 1'b1
 `ifndef WITH_EXTENSIONS
 `define WITH_EXTENSIONS 1'b1
@@ -571,6 +586,21 @@
 `ifndef WITH_RAM
 `define WITH_RAM 1'b1
 `endif
+`endif
+
+// Enhanced sprites fetch two extra bitplanes from video ram. The planes
+// can be anywhere in the 64k of video ram so we need hires modes and the
+// full 64k. Chameleon: the fetches use the SDRAM B slots (hires_fetch_sdram).
+`ifdef HIRES_MODES
+`ifdef WITH_64K
+`define ENHANCED_SPRITES 1
+`endif
+`endif
+
+`ifdef ENHANCED_SPRITES
+`define HAS_ENH_SPRITES_CAP 1'b1
+`else
+`define HAS_ENH_SPRITES_CAP 1'b0
 `endif
 
 `endif // common_vh_

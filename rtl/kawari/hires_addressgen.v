@@ -49,9 +49,50 @@ module hires_addressgen
            output reg [ram_width-1:0] video_mem_addr, // extended video ram address
 	   input [7:0] video_mem_data,
 	   input [2:0] hires_mode,
+`ifdef ENHANCED_SPRITES
+           input [3:0] cycle_type,
+           input [2:0] sprite_cnt,
+           input [13:0] sprite_s_addr, // {sprite ptr, mc} from addressgen
+           input [7:0] sprite_enh, // per sprite enhanced enable
+           input [63:0] sprite_enh_base_lo, // per sprite plane base 7:0
+           input [7:0] sprite_enh_base_hi, // per sprite plane base bit 8
+`endif
 	   output reg [7:0] hires_pixel_data,
 	   output reg [7:0] hires_color_data
        );
+
+// Chameleon: block RAM video memory only (the SDRAM build uses
+// hires_fetch_sdram). Enhanced sprite plane fetches as upstream e4bd4f2:
+// outside the display window, on the s-access half cycles,
+//    On [2] set plane 1 addr for fetch on [4]
+//    On [6] set plane 2 addr for fetch on [8]
+// with hires_color_data / hires_pixel_data carrying plane 1 / plane 2.
+`ifdef ENHANCED_SPRITES
+wire [7:0] sprite_ptr_cur;
+wire [5:0] sprite_mc_cur;
+assign sprite_ptr_cur = sprite_s_addr[13:6];
+assign sprite_mc_cur = sprite_s_addr[5:0];
+
+reg [8:0] sprite_enh_base_cur;
+wire [8:0] sprite_enh_blk;
+always @*
+    case (sprite_cnt)
+    3'd0: sprite_enh_base_cur = {sprite_enh_base_hi[0], sprite_enh_base_lo[7:0]};
+    3'd1: sprite_enh_base_cur = {sprite_enh_base_hi[1], sprite_enh_base_lo[15:8]};
+    3'd2: sprite_enh_base_cur = {sprite_enh_base_hi[2], sprite_enh_base_lo[23:16]};
+    3'd3: sprite_enh_base_cur = {sprite_enh_base_hi[3], sprite_enh_base_lo[31:24]};
+    3'd4: sprite_enh_base_cur = {sprite_enh_base_hi[4], sprite_enh_base_lo[39:32]};
+    3'd5: sprite_enh_base_cur = {sprite_enh_base_hi[5], sprite_enh_base_lo[47:40]};
+    3'd6: sprite_enh_base_cur = {sprite_enh_base_hi[6], sprite_enh_base_lo[55:48]};
+    3'd7: sprite_enh_base_cur = {sprite_enh_base_hi[7], sprite_enh_base_lo[63:56]};
+    endcase
+assign sprite_enh_blk = sprite_enh_base_cur + {1'b0, sprite_ptr_cur};
+
+wire sprite_plane_fetch;
+assign sprite_plane_fetch = sprite_enh[sprite_cnt] &&
+    (cycle_type == `VIC_HS1 || cycle_type == `VIC_LS2 ||
+     cycle_type == `VIC_HS3);
+`endif
 
 always @(posedge clk_dot4x)
 begin
@@ -103,6 +144,18 @@ begin
 	    end else if (phi_phase_start[8])
 		hires_pixel_data <= video_mem_data;  // ready by 10
         end
+`ifdef ENHANCED_SPRITES
+        else if (sprite_plane_fetch) begin
+            if (phi_phase_start[2])
+                video_mem_addr <= {sprite_enh_blk, 1'b0, sprite_mc_cur};
+            else if (phi_phase_start[4])
+                hires_color_data <= video_mem_data; // plane 1
+            else if (phi_phase_start[6])
+                video_mem_addr <= {sprite_enh_blk, 1'b1, sprite_mc_cur};
+            else if (phi_phase_start[8])
+                hires_pixel_data <= video_mem_data; // plane 2
+        end
+`endif
 end
 
 endmodule
