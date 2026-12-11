@@ -3,7 +3,8 @@
 A C64 core for the **Turbo Chameleon 64 V1** (Cyclone III EP3C25) that runs **plugged into a real C64's
 cartridge port** and replaces its video chip with the [VIC-II Kawari](https://github.com/randyrossi/vicii-kawari)
 by Randy Rossi, including the Kawari 1.20 extensions (64 KB video RAM, 80 columns, hires modes, palette,
-hardware math, block copy/fill, DMA, the blitter, enhanced multicolor and the 6502 co-processor).
+hardware math, block copy/fill, DMA, the blitter, enhanced multicolor, enhanced sprites and the 6502
+co-processor).
 
 It is built on [c64-chameleon64](https://github.com/omnicron-c64/c64-chameleon64) (the MiST C64 core on the
 Chameleon with DeMiSTify); that core's description and build steps follow further down. For a standalone
@@ -32,6 +33,11 @@ Chameleon C64 core, use c64-chameleon64.
   15.8 / 10.5 / 6.3 / 3.5 MHz on a loop that stays in the cache.
 - **Enhanced multicolor** (Kawari 1.20): with `$D037 = $E0` and hires off, multicolor characters take
   their colours from eight 4-entry palettes in overlay registers `$D0-$DF`.
+- **Enhanced sprites** (Kawari 1.20 as re-released on 10 Dec 2026, `CAP_HI` bit 1, so `CAP_HI` reads
+  `$03`): hires sprites with three bitplanes (7 colours plus transparent) from the same extended
+  palettes. Overlay registers `$E0` (enable per sprite), `$E1` and `$E8-$EF` (9-bit plane base per
+  sprite). Plane 0 is the normal sprite data; planes 1 and 2 are read from the video RAM in SDRAM during
+  the sprite fetch cycles, in B slots the display does not use there (`rtl/kawari/hires_fetch_sdram.v`).
 - Built with `WITH_EXTENSIONS`, `WITH_RAM`, `HIRES_MODES`, `WITH_BLITTER` and `WITH_CPU_COPROC` (registers
   report version 1.20). There is no FPGA SID; the C64's SID plays.
 
@@ -48,6 +54,9 @@ Chameleon C64 core, use c64-chameleon64.
 - Co-processor software runs on hardware: the Kawari patched **Super Mario Bros.**
   ([vicii-kawari-smb](https://github.com/randyrossi/vicii-kawari-smb), with its enhanced multicolor title
   screen) at full speed with music, and the Kawari version of **Elite**.
+- The **Kawari test bench** (version 2026-12-11B, 124 cases) passes on a V1 with one skip (`75`, the
+  composite registers this core does not have), including the enhanced sprite cases `76`-`7C`, and
+  Randy's `enhspr` test shows correct 3-plane sprites over text and both bitmap pages.
 
 ### PAL and NTSC
 
