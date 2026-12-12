@@ -129,6 +129,7 @@ entity fpga64_sid_iec is
 		potA_y      : in  std_logic_vector(7 downto 0);
 		potB_x      : in  std_logic_vector(7 downto 0);
 		potB_y      : in  std_logic_vector(7 downto 0);
+		pot_ovr     : in  std_logic := '0';   -- 1 = $D419/$D41A reads see potX/potY (PS/2 mouse as 1351)
 
 		-- serial port, for connection to pheripherals
 		serioclk    : out std_logic;
@@ -823,7 +824,11 @@ begin
 	          ext_aligned & ext_run & ext_bus & ext_irq_s(1) & ext_nmi_s(1) & cpu_pause & "00";
 	-- read data: the real chip's byte for SID/CIA 1/CIA 2. $DD00 bits 7/6 (serial
 	-- DATA/CLK in) also see the FPGA 1541, via the shadow CIA 2's input latch.
-	sidDataBus <= ext_q when ext_bus = '1' and cs_sid = '1' else unsigned(sid_do);
+	-- With the PS/2 mouse on, POTX/POTY reads see the 1351 value of the port
+	-- selected by the shadow CIA 1's PA7/PA6 (CD4066), ANDed with the real SID.
+	sidDataBus <= ext_q and unsigned(pot_x) when pot_ovr = '1' and cs_sid = '1' and busAddr(4 downto 0) = "11001" else
+	              ext_q and unsigned(pot_y) when pot_ovr = '1' and cs_sid = '1' and busAddr(4 downto 0) = "11010" else
+	              ext_q when ext_bus = '1' and cs_sid = '1' else unsigned(sid_do);
 	-- CIA 1 ports also see the PS/2 keyboard (matrix against the mirrored columns)
 	cia1DoBus  <= X"FF" when ext_scan_s(1) = '1' and busAddr(3 downto 1) = "000" else
 	              ext_q and unsigned(cia1_pai) when busAddr(3 downto 0) = X"0" else

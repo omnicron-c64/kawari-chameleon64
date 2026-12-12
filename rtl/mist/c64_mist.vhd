@@ -225,8 +225,10 @@ constant CONF_STR : string :=
 	SEP&
 	-- Cartridge core: the real C64's SID, CIAs, joystick ports, user port and
 	-- cassette port are used, and PAL/NTSC is measured, so there are no profiles
-	-- and no SID, audio filter, CIA, joystick swap, mouse, user port, tape or
+	-- and no SID, audio filter, CIA, joystick swap, user port, tape or
 	-- video standard options. The Kawari's own settings are in its registers.
+	-- The PS/2 mouse acts as a 1351: the core's CPU sees its pot values at
+	-- $D419/$D41A and its buttons on the chosen port's fire/up lines.
 	"P1,Video;"&
 	"P1O89,Scandoubler Fx,None,CRT 25%,CRT 50%,CRT 75%;"&
 	"P1OXZ,Palette,Colodore,Ultimate,Pepto-PAL,Vice,Vice6569R1,Vice6569R5,Vice8565R2,Lemon64;"&
@@ -237,6 +239,7 @@ constant CONF_STR : string :=
 	"P2OAB,Turbo 2x,Off,Software ($D030/31),On;"&
 	"P2OKM,REU,Off,512K,1MB,2MB,4MB,8MB,16MB;"&
 	"P2Oi,Ultimate UCI,Off,On;"&
+	"P2OST,PS/2 Mouse (1351),Off,Port 1,Port 2;"&
 	SEP&
 	"T1,Reset;"&
 	"Tj,Full Reset (VIC-II too);"&
@@ -923,7 +926,7 @@ begin
 	st_drive(0)         <= status(37 downto 36);
 	st_mouse_neos       <= '0';   -- options removed (cartridge core), see CONF_STR
 	st_vic_variant      <= "00";
-	st_mouse_port       <= "00";
+	st_mouse_port       <= status(29 downto 28);   -- PS/2 mouse as 1351: off, port 1, port 2
 	st_user_port        <= "00";
 	st_drive_id         <= status(27 downto 26);   -- internal drive ID: 8, 9, 10, 11
 	st_midi             <= "000"; -- MIDI removed
@@ -1654,6 +1657,7 @@ begin
 		potA_y => potA_y,
 		potB_x => potB_x,
 		potB_y => potB_y,
+		pot_ovr => mouse1_en or mouse2_en,
 		serioclk => open,
 		ces => ces,
 		SIDclk => open,
