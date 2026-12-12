@@ -101,11 +101,19 @@ then `.ROM`). Load one with **F3** ("Load C64/1541 ROM"); the core restarts with
 the ROM set. Or rename the set you want to `C64.ROM`.
 
 The menu has two pages, **Video** (scandoubler effect, palette) and **System** (internal 1541 on/off,
-**drive ID 8-11**, disk write, turbo, REU size, Ultimate UCI). Changing the drive ID restarts the
-internal drive; the C64 keeps running. Load/Save Settings is one page to the right of the main menu.
+**drive ID 8-11**, disk write, turbo, REU size, Ultimate UCI, **PS/2 mouse**). Changing the drive ID
+restarts the internal drive; the C64 keeps running. Load/Save Settings is one page to the right of the
+main menu.
 
-There are no SID, CIA, joystick, mouse, user port or tape options: the C64's own chips and ports are
-used.
+**PS/2 mouse (1351)** (Off / Port 1 / Port 2, default Off): a PS/2 mouse in the Chameleon's mouse
+port acts as a Commodore 1351 in proportional mode on the chosen control port. The C64's CPU runs in
+the FPGA, so the core gives it the mouse position when it reads POTX/POTY (`$D419`/`$D41A`, the port
+picked with `$DC00` bits 6/7 as on a real C64) and the buttons on that port (left = fire,
+right = up). A joystick or paddles in the other port still work. Only the C64 program sees the
+mouse: nothing is driven onto the real control port. Most 1351 software (GEOS, paint programs)
+expects the mouse in port 1.
+
+There are no SID, CIA, joystick, user port or tape options: the C64's own chips and ports are used.
 
 **Real drives** go on the **C64's own serial port**, not on the Chameleon's IEC socket (which this core
 does not use). They work alongside the internal 1541; give them a different ID, or switch the internal
