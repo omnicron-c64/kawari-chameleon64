@@ -1399,7 +1399,12 @@ div1m: process(clk32)          -- this process divides 32 MHz to 1MHz (ce pulse 
 	vicWr <= '1' when kaw_vwe = '1' and cpuHasBus = '0' and
 	                  (sysCycle = CYCLE_VIC0 or sysCycle = CYCLE_VIC1 or sysCycle = CYCLE_VIC2) else '0';
 	ramDataOut <= "00" & unsigned(cia2_pao)(5 downto 3) & "000" when sysCycle >= CYCLE_IEC0 and sysCycle <= CYCLE_IEC3 else
-	              vicData when vicWr = '1' else busDo;
+	              vicData when vicWr = '1' else
+	-- A 6510 write to $0000/$0001 goes into its on-chip port and the CPU does not
+	-- drive the data bus, but RAM is still written with what the bus holds from
+	-- phi1: the VIC-II's last fetch (as VICE zero_store(); issue #1). REU DMA
+	-- writes to $00/$01 keep their own byte.
+	              lastVicDi when busAddr(15 downto 1) = 0 and dma_n = '1' else busDo;
 	ramAddr <= systemAddr;
 	ramWe <= '0' when sysCycle = CYCLE_IEC2 or sysCycle = CYCLE_IEC3 or vicWr = '1' else not systemWe;
 	ramCE <= '0' when ((sysCycle = CYCLE_VIC0 or sysCycle = CYCLE_VIC1 or sysCycle = CYCLE_VIC2 or
