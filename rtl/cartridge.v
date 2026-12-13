@@ -41,6 +41,8 @@ module cartridge
 	output reg    max_ram,              // Enable whole C64 RAM in Ultimax mode
 
 	output reg    ext_sid_cs,           // Cart has a SID
+	output  [7:0] dbg_bank_lo,          // USB debug: ROML / ROMH 8K block (SDRAM $200000 + n * $2000)
+	output  [7:0] dbg_bank_hi,
 
 	input         freeze_key,
 	output reg    nmi,
@@ -48,6 +50,8 @@ module cartridge
 );
 
 reg [23:0] addr_out;
+assign dbg_bank_lo = bank_lo;
+assign dbg_bank_hi = bank_hi;
 assign     sdram_address_out = addr_out;
 
 reg  [7:0] bank_lo;
