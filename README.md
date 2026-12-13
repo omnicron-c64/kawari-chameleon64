@@ -49,6 +49,9 @@ Chameleon C64 core, use c64-chameleon64.
 - Plain C64 software runs as on a VIC-II: Edge of Disgrace (including the disk swap), Super Snapshot V5
   with its fast loader, and the VICE test programs `bascan`, `spritesteal`, `phi1timing`,
   `cia-int`/`irqnmi` (new CIAs) and `irqdma`.
+- A CPU write to `$00`/`$01` goes to the 6510's port, and RAM at `$0000`/`$0001` gets the VIC-II's
+  phi1 byte, as on a real C64 (the 6510 leaves the data bus floating for these writes). The C64's RAM
+  is in SDRAM here, so the core stores the Kawari's last fetch (since v0.33, issue #1).
 - Blitter speed on hardware (PAL, display on, measured with CIA 2 timers): 32 KB fill 3.4 ms,
   120x120 copy blit 3.3 ms, 100x59 transparent blit 2.3 ms.
 - Co-processor software runs on hardware: the Kawari patched **Super Mario Bros.**
