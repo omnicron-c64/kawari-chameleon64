@@ -36,7 +36,10 @@ entity cpu_6510 is
 		we      : out std_logic;
 
 		diIO    : in  unsigned(7 downto 0);
-		doIO    : out unsigned(7 downto 0)
+		doIO    : out unsigned(7 downto 0);
+
+		sync    : out std_logic;                     -- opcode fetch cycle (monitor)
+		regs    : out std_logic_vector(63 downto 0)  -- PC, S, P, Y, X, A (monitor)
 	);
 end cpu_6510;
 
@@ -70,6 +73,8 @@ begin
 		A       => localA,
 		DI      => localDi,
 		DO      => localDo,
+		Sync    => sync,
+		Regs    => regs,
 		NMI_ack => nmi_ack
 	);
 
