@@ -144,6 +144,10 @@ keyboard buffer; `tools/c64cart_bus.ps1` reads and writes the real C64 bus throu
 Both call `chacocmd.exe`: set `CHACOCMD` to its full path or put it on the PATH. Don't poll USB while a
 timing-sensitive program runs - the debug reads disturb its bus accesses.
 
+[ChamGUI](https://github.com/omnicron-c64/open-source-chameleon-tools) (Python, Windows/Linux) runs
+programs, inserts cartridges over USB and has a monitor with breakpoints and read/write watches
+for this core; a stopped CPU also stops its accesses to the real C64 bus.
+
 ---
 
 # Base core: c64-chameleon64
@@ -193,6 +197,11 @@ plus Ultimate 64-style extras.
   - `--addr 0x40000000 --len 0x100 --dumpmem` - debug window: byte 2 = CPU `$01`, 3 = cart/EXROM/GAME,
     4-5 = turbo cycles per frame, 6 = IEC hold/turbo state, other even/odd pairs = live CPU address samples
   - write `0x40000010`: turbo override (0 menu, 1 off, 2 on, 3 software)
+  - `$80-$9F` (ChamGUI uses `$880`): USB monitor - breakpoints, read/write watches, break/run/step,
+    registers; `$A0-$AF` (`$8A0`): USB download port - cartridges, PRG and REU images through the
+    core's own loader, detach, and the cartridge bank in use; file bytes at `$1000-$1FFF`.
+    [ChamGUI](https://github.com/omnicron-c64/open-source-chameleon-tools) uses both; the registers
+    are in its README.
   - **flash only after `chacocmd --start 0`**, with the SD card removed
 
 ## CIA accuracy: dd0dtest passes
