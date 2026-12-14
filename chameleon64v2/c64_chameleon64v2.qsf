@@ -488,11 +488,11 @@ set_global_assignment -name RESERVE_DCLK_AFTER_CONFIGURATION "USE AS PROGRAMMING
 
 set_global_assignment -name ADD_PASS_THROUGH_LOGIC_TO_INFERRED_RAMS OFF
 
-set_global_assignment -name OPTIMIZATION_MODE BALANCED
-set_global_assignment -name CYCLONEII_OPTIMIZATION_TECHNIQUE BALANCED
+set_global_assignment -name OPTIMIZATION_MODE "AGGRESSIVE AREA"
+set_global_assignment -name CYCLONEII_OPTIMIZATION_TECHNIQUE AREA
 set_global_assignment -name PRE_MAPPING_RESYNTHESIS ON
 set_global_assignment -name ADV_NETLIST_OPT_SYNTH_WYSIWYG_REMAP ON
-set_global_assignment -name OPTIMIZE_POWER_DURING_SYNTHESIS "EXTRA EFFORT"
+set_global_assignment -name OPTIMIZE_POWER_DURING_SYNTHESIS OFF
 set_global_assignment -name PLACEMENT_EFFORT_MULTIPLIER 4
 set_global_assignment -name ROUTER_EFFORT_MULTIPLIER 4
 
@@ -546,4 +546,7 @@ set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to sa15_out
 set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to rw_out
 set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to ser_out_dat
 set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to ser_out_clk
+set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to game_out
+set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to exrom_out
 set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to ser_out_rclk
+set_global_assignment -name SEED 3
