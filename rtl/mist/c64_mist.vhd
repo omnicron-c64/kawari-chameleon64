@@ -694,6 +694,22 @@ end component progressbar;
 	signal sd_buff_din    : std_logic_vector(7 downto 0);
 	signal sd_buff_wr     : std_logic;
 	signal sd_change      : std_logic_vector(DRIVE_N-1 downto 0);
+	-- USB disk (usb_disk.vhd): user_io side of the SD block interface, and the muxes
+	signal sd_rd_io, sd_wr_io, sd_ack_x_io : std_logic_vector(DRIVE_N-1 downto 0);
+	signal sd_buff_addr_io : std_logic_vector(16 downto 0);
+	signal sd_buff_dout_io : std_logic_vector(7 downto 0);
+	signal sd_buff_wr_io   : std_logic;
+	signal ud_own, ud_mounted, ud_g64, ud_ro, ud_change, ud_ack, ud_bwr : std_logic;
+	signal ud_baddr        : std_logic_vector(8 downto 0);
+	signal ud_bdout        : std_logic_vector(7 downto 0);
+	signal ud_we           : std_logic := '0';
+	signal ud_waddr        : std_logic_vector(3 downto 0) := (others => '0');
+	signal ud_wd           : std_logic_vector(7 downto 0) := (others => '0');
+	signal ud_rdata        : std_logic_vector(7 downto 0);
+	signal ud_pend, ud_mem_ce, ud_mem_we, ud_mem_free : std_logic;
+	signal ud_mem_addr     : std_logic_vector(23 downto 0);
+	signal ud_mem_wd       : std_logic_vector(7 downto 0);
+	signal drv_change_m, drv_mount_m, drv_g64_m : std_logic;
 	signal sd_mount       : std_logic;
 	signal sd_size        : std_logic_vector(63 downto 0);
 	signal disk_readonly  : std_logic;
@@ -932,16 +948,16 @@ begin
 
 		sd_lba => sd_lba,
 		sd_cnt => sd_cnt,
-		sd_rd => sd_rd,
-		sd_wr => sd_wr,
-		sd_ack_x => sd_ack_x,
+		sd_rd => sd_rd_io,
+		sd_wr => sd_wr_io,
+		sd_ack_x => sd_ack_x_io,
 		sd_ack_conf => sd_ack_conf,
 		sd_conf => sd_conf,
 		sd_sdhc => sd_sdhc,
-		sd_buff_addr => sd_buff_addr,
-		sd_dout => sd_buff_dout,
+		sd_buff_addr => sd_buff_addr_io,
+		sd_dout => sd_buff_dout_io,
 		sd_din => sd_buff_din,
-		sd_dout_strobe => sd_buff_wr,
+		sd_dout_strobe => sd_buff_wr_io,
 		img_mounted => sd_change,
 		img_size => sd_size,
 		ps2_kbd_clk => ps2_clk,
@@ -1551,12 +1567,13 @@ begin
 	              reu_ram_addr when reu_cycle='1' and reu_ram_ce='1' else
 	              ioctl_ram_addr when prg_reg_update = '1' or ioctl_download = '1' or erasing = '1' or reu_dl_busy = '1' else
 	              dbg_a(23 downto 0) when dbg_ce = '1' else
+	              ud_mem_addr when ud_mem_ce = '1' else
 	              tap_play_addr;
 	sdram_bs <= "01" when drv_cycle = '1' else
 	            "10" when reu_ram_ce='1' and reu_cycle='1' else
 	            ioctl_bs when mist_cycle_wr = '1' and mist_wr_cycle = '1' else
 	            "01";
-	sdram_data_in( 7 downto 0) <= c64_ram_dout when mist_cycle='0' else dbg_wd when dbg_ce = '1' else ioctl_ram_data;
+	sdram_data_in( 7 downto 0) <= c64_ram_dout when mist_cycle='0' else dbg_wd when dbg_ce = '1' else ud_mem_wd when ud_mem_ce = '1' else ioctl_ram_data;
 	sdram_data_in(15 downto 8) <= ioctl_ram_data when mist_wr_cycle = '1' and mist_cycle_wr = '1' else reu_ram_do;
 	c64_data_in <= uci_dout when uci_oe = '1' else reu_dout when reu_oe = '1' else midi_data when midi_oe = '1' else cart_data_out when cart_data_oe = '1' else sdram_data_out(7 downto 0);
 	c64_ram_din <= sdram_data_out(7 downto 0);
@@ -1567,11 +1584,11 @@ begin
 	sdram_ce <= '1' when drv_cycle = '1' else                     -- 1541 ROM fetch
 	            ((mem_ce or not rom_ce) and c64_slot) when mist_cycle='0' else  -- C64 RAM/ROM/cart, own slots only
 	             '1' when reu_ram_ce='1' and reu_cycle='1' else  -- REU access to REU RAM
-	             mist_cycle_wr or tap_mem_ce or dbg_ce;          -- IO-Controller/TAP player/USB debug access
+	             mist_cycle_wr or tap_mem_ce or dbg_ce or ud_mem_ce;  -- IO-Controller/TAP player/USB debug/USB disk
 	sdram_we <= '0' when drv_cycle = '1' else
 	            (not ram_we and cart_wr_ok) when mist_cycle = '0' else
 	            reu_ram_we when reu_ram_ce = '1' and reu_cycle = '1' else
-	            mist_cycle_wr or (dbg_ce and dbg_wr);
+	            mist_cycle_wr or (dbg_ce and dbg_wr) or ud_mem_we;
 
 	SDRAM_CKE <= '1';
 
@@ -1972,7 +1989,7 @@ begin
 		end if;
 	end process;
 
-	disk_readonly <= st_disk_readonly;
+	disk_readonly <= st_disk_readonly or (ud_own and ud_ro);
 
 	process(clk_c64, reset_n)
 		variable reset_cnt : integer range 0 to 32000000;
@@ -1999,6 +2016,20 @@ begin
 
 	sd_mount <= '0' when sd_size = 0 else '1';
 
+	-- USB disk: while usb_disk owns the drive, user_io sees no block requests and
+	-- the drive's mount inputs come from USB. An OSD mount (sd_change) wins at once.
+	sd_rd_io     <= sd_rd when ud_own = '0' else (others => '0');
+	sd_wr_io     <= sd_wr when ud_own = '0' else (others => '0');
+	sd_ack_x     <= sd_ack_x_io when ud_own = '0' else (0 => ud_ack, others => '0');
+	sd_buff_addr <= sd_buff_addr_io when ud_own = '0' else "00000000" & ud_baddr;
+	sd_buff_dout <= sd_buff_dout_io when ud_own = '0' else ud_bdout;
+	sd_buff_wr   <= sd_buff_wr_io when ud_own = '0' else ud_bwr;
+	drv_change_m <= sd_change(0) or ud_change;
+	drv_mount_m  <= sd_mount when ud_own = '0' or sd_change(0) = '1' else ud_mounted;
+	drv_g64_m    <= ioctl_index(6) when ud_own = '0' or sd_change(0) = '1' else ud_g64;
+	ud_mem_free  <= '1' when dbg_busy = '0' and dbg_ce = '0' and tap_mem_ce = '0' and ioctl_download = '0' and
+	                         erasing = '0' and prg_reg_update = '0' and reu_dl_busy = '0' else '0';
+
 	b_c1541: block
 		signal c1541_iec_atn_i_r  : std_logic;
 		signal c1541_iec_data_i_r : std_logic;
@@ -2022,6 +2053,7 @@ begin
 		signal spl_idx, spl_total : unsigned(7 downto 0) := (others => '0');
 		signal spl_base           : unsigned(31 downto 0) := (others => '0');
 		signal led_disk           : std_logic_vector(DRIVE_N-1 downto 0);
+		signal spl_idle           : std_logic;
 	begin
 
 	-- synchronizers
@@ -2092,11 +2124,11 @@ begin
 		c1541rom_ext_addr => drv_rom_a,   -- DRIVE_N = 1 only
 		c1541rom_ext_data => drv_rom_q,
 
-		disk_change => sd_change(i),
-		disk_mount => sd_mount,
+		disk_change => drv_change_m,   -- DRIVE_N = 1 only
+		disk_mount => drv_mount_m,
 		disk_num  => (others => '0'), -- always 0 on MiST, the image is selected by the OSD menu
 		disk_readonly => disk_readonly,
-		disk_g64 => ioctl_index(6),
+		disk_g64 => drv_g64_m,
 
 		iec_atn_i  => c1541_iec_atn_i,
 		iec_data_i => c1541_iec_data_i,
@@ -2127,6 +2159,42 @@ begin
 	sd_rd(0)   <= spl_up_rd;
 	sd_wr(0)   <= spl_up_wr;
 	drv_buff_addr <= std_logic_vector(unsigned(sd_buff_addr) + shift_left(resize(spl_idx, 17), 9));
+	spl_idle <= not spl_busy;
+
+	usbdisk : entity work.usb_disk
+	port map (
+		clk_c64    => clk_c64,
+		reg_we     => ud_we,
+		reg_waddr  => ud_waddr,
+		reg_raddr  => DBG_ADDR(3 downto 0),
+		reg_wd     => ud_wd,
+		reg_rd     => ud_rdata,
+		mist_cycle => mist_cycle,
+		mem_free   => ud_mem_free,
+		mem_pend   => ud_pend,
+		mem_ce     => ud_mem_ce,
+		mem_we     => ud_mem_we,
+		mem_addr   => ud_mem_addr,
+		mem_wd     => ud_mem_wd,
+		mem_rdata  => sdram_data_out(7 downto 0),
+		clk32      => clk32,
+		osd_change => sd_change(0),
+		spl_idle   => spl_idle,
+		req_rd     => sd_rd(0),
+		req_wr     => sd_wr(0),
+		req_lba    => sd_lbas(0),
+		own        => ud_own,
+		mounted    => ud_mounted,
+		g64        => ud_g64,
+		ds         => open,          -- no 1571 in this core
+		readonly   => ud_ro,
+		change     => ud_change,
+		ack        => ud_ack,
+		buff_addr  => ud_baddr,
+		buff_dout  => ud_bdout,
+		buff_wr    => ud_bwr,
+		buff_din   => sd_buff_dins(0)
+	);
 
 	process(clk32)
 	begin
@@ -2179,6 +2247,7 @@ begin
 			dbg_idle0_d <= idle0;
 			dbg_res <= dbg_res(0) & '0';
 			usb_dl_wr <= '0';
+			ud_we <= '0';
 			if dio_download = '1' and usb_dl = '0' then
 				usb_sel <= '0';
 			end if;
@@ -2213,6 +2282,12 @@ begin
 							elsif DBG_ADDR(7 downto 0) = x"A2" then
 								usb_detach <= '1';      -- detach cartridge (like the OSD item)
 								usb_detach_cnt <= (others => '1');
+							end if;
+							if DBG_ADDR(7 downto 4) = x"B" then
+								-- $B0-$BF: USB disk (usb_disk.vhd)
+								ud_we    <= '1';
+								ud_waddr <= DBG_ADDR(3 downto 0);
+								ud_wd    <= DBG_WDATA;
 							end if;
 							if DBG_ADDR(7 downto 0) = x"10" then
 								dbg_turbo <= DBG_WDATA(1 downto 0);
@@ -2287,6 +2362,8 @@ begin
 								when x"F" => dbg_rd <= x"02";   -- version 2: live bank at $A8-$AB
 								when others => dbg_rd <= x"00";
 							end case;
+						elsif DBG_ADDR(7 downto 4) = x"B" then
+							dbg_rd <= ud_rdata;   -- USB disk registers
 						elsif DBG_ADDR(7 downto 5) = "100" then
 							-- monitor reads $80-$9F
 							case DBG_ADDR(4 downto 0) is
@@ -2386,7 +2463,8 @@ begin
 			else
 				-- same pattern as the TAP reader, but only in the menu-CPU (idle0) slot
 				if dbg_ce = '0' and dbg_res = "00" and idle0 = '0' and dbg_idle0_d = '1' and
-				   ioctl_download = '0' and erasing = '0' and prg_reg_update = '0' and tap_mem_ce = '0' then
+				   ioctl_download = '0' and erasing = '0' and prg_reg_update = '0' and tap_mem_ce = '0' and
+				   ud_mem_ce = '0' then
 					dbg_ce <= '1';
 				end if;
 				if dbg_ce = '1' and dbg_res = "00" and idle0 = '1' and dbg_idle0_d = '1' then
@@ -2458,7 +2536,7 @@ begin
 
 			mist_cycle_rD <= mist_cycle;
 			tap_wrreq <= '0';
-			if mist_cycle = '0' and mist_cycle_rD = '1' and dbg_busy = '0' and
+			if false and mist_cycle = '0' and mist_cycle_rD = '1' and dbg_busy = '0' and ud_pend = '0' and
 			  ioctl_download = '0' and tap_play_addr /= tap_last_addr and tap_wrfull = '0' then
 				tap_mem_ce <= '1';
 			end if;
@@ -2475,25 +2553,9 @@ begin
 		end if;
 	end process;
 
-	c1530 : entity work.c1530
-	port map(
-		clk32 => clk_c64,
-		restart_tape => tap_reset,
-		wav_mode => '0',
-		tap_version => tap_version,
-		host_tap_in => sdram_data_out(7 downto 0),
-		host_tap_wrreq => tap_wrreq,
-		tap_fifo_wrfull => tap_wrfull,
-		tap_fifo_error => tap_fifo_error,		
-		cass_read  => cass_read,
-		cass_write => cass_write,
-		cass_motor => cass_motor,
-		cass_sense => cass_sense,
-		cass_run => cass_run,
-		osd_play_stop_toggle => st_tap_play_btn or tap_playstop_key,
-		osd_play_stop_reset => not reset_n,
-		ear_input => ear_input
-	);
+	-- TAP player removed (no OSD entry on this core; frees ~290 LEs and an M9K)
+	cass_read <= '1'; cass_sense <= '1'; cass_run <= '1'; tap_wrfull <= '0'; tap_fifo_error <= '0';
+
 
 	process(clk_c64)
 	begin
@@ -2531,7 +2593,7 @@ begin
 		scanlines   => st_scandoubler_fx,
 		ce_divider  => "001",
 		scandoubler_disable => tv15Khz_mode,
-		ypbpr       => ypbpr,
+		ypbpr       => '0',   -- VGA only
 		no_csync    => no_csync,
 		rotate      => "00",
 		blend       => '0',
