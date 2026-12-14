@@ -80,16 +80,32 @@ signal mode_r2     : std_logic;
 
 signal old_track   : std_logic_vector(5 downto 0);
 
-signal raw_bit_clk_en : std_logic;
-signal raw_bit_clk_div: std_logic_vector(7 downto 0);
+-- G64 (raw) path: disk bit stream + 1541 read clock
+constant REV_CLKS     : integer := 6400000;   -- one revolution (300 rpm) in clk32 cycles
+signal raw_acc        : unsigned(22 downto 0) := (others => '0');
+signal raw_tick       : std_logic;            -- one disk bit cell has passed
 signal raw_byte_cnt   : std_logic_vector(12 downto 0);
-signal raw_bit_cnt    : std_logic_vector( 2 downto 0);
-signal raw_byte_in    : std_logic_vector( 7 downto 0);
+signal mem_bit_cnt    : unsigned(2 downto 0) := "000";
+signal mem_shift      : std_logic_vector(7 downto 0) := (others => '0');
+signal zero_hist      : std_logic_vector(4 downto 0) := "11111";
+signal weak           : std_logic := '0';     -- in a run of zeros: random transitions
+signal flux           : std_logic;            -- a flux transition reaches the head
+signal tick16         : std_logic := '0';     -- 16 MHz
+signal cnt16          : unsigned(3 downto 0) := (others => '0');
+signal sampl          : unsigned(3 downto 0) := (others => '0');
+signal rd_pulse       : std_logic;
+signal rd_shift       : std_logic_vector(9 downto 0) := (others => '0');
+signal rd_bit_cnt     : unsigned(2 downto 0) := "000";
+signal phase_d        : std_logic := '0';
+signal raw_rdy_cnt    : unsigned(6 downto 0) := (others => '0');
+signal raw_byte_n     : std_logic := '1';
+signal raw_latch      : std_logic_vector(7 downto 0) := (others => '0');  -- port A, latched at BYTE READY
 signal raw_byte_we    : std_logic;
-signal synced_bit_cnt : std_logic_vector( 2 downto 0);
-signal shift_reg      : std_logic_vector(17 downto 0);
+signal raw_wr_skip    : std_logic := '0';
+signal raw_adv        : std_logic := '0';     -- write: advance after the byte is stored
 signal sync_in_n_raw  : std_logic;
-signal byte_in_n_raw  : std_logic;
+signal noise          : std_logic_vector(15 downto 0) := x"569A";
+signal byte_n_d64     : std_logic;
 
 type gcr_array is array(0 to 15) of std_logic_vector(4 downto 0);
 
@@ -108,6 +124,7 @@ signal nibble_out     : std_logic_vector(3 downto 0);
 
 signal autorise_write : std_logic;
 signal autorise_count : std_logic;
+signal wr_ff_prev     : std_logic := '0';  -- write: the previous byte was $FF (sync)
 
 signal lfsr : std_logic_vector(3 downto 0) := "0001";
 
@@ -116,7 +133,7 @@ begin
 ram_addr <=       raw_byte_cnt when raw = '1' else byte_addr;
 ram_we <=          raw_byte_we when raw = '1' else byte_we;
 ram_di <=     c1541_logic_dout when raw = '1' else byte_out;
-c1541_logic_din <= raw_byte_in when raw = '1' else byte_in;
+c1541_logic_din <= raw_latch when raw = '1' else byte_in;
 
 -- no disk mounted: no SYNC and no bytes, like an empty real drive
 sync_n <= '1' when ram_ready = '0' or mtr = '0' or mounted = '0' else
@@ -124,6 +141,8 @@ sync_n <= '1' when ram_ready = '0' or mtr = '0' or mounted = '0' else
 	sync_in_n;
 
 dbg_sector <= sector;
+
+byte_n <= raw_byte_n when raw = '1' else byte_n_d64;
 
 with byte_cnt select
   data_header <= 
@@ -198,15 +217,8 @@ with freq select
                    x"77" when "01",
                    x"7F" when others;
 
-with raw_freq select
-raw_bit_clk_div <= x"67" when "11",
-                   x"6F" when "10",
-                   x"77" when "01",
-                   x"7F" when others;
-
 process (clk32)
 	variable bit_clk_cnt : std_logic_vector(7 downto 0) := (others => '0');
-	variable raw_bit_clk_cnt : std_logic_vector(7 downto 0) := (others => '0');
 	variable nd_cnt : std_logic_vector(2 downto 0) := (others => '0');
 begin
 	if rising_edge(clk32) then
@@ -214,11 +226,9 @@ begin
 		mode_r1 <= mode;
 
 		bit_clk_en <= '0';
-		raw_bit_clk_en <= '0';
-		byte_n <= '1';
+		byte_n_d64 <= '1';
 		if (mode_r1 xor mode) = '1' then -- read <-> write change
 			bit_clk_cnt := (others => '0');
-			raw_bit_clk_cnt := (others => '0');
 		elsif mtr = '1' then
 			if bit_clk_cnt = 0 then
 				bit_clk_en <= '1';
@@ -229,16 +239,9 @@ begin
 				bit_clk_cnt := bit_clk_cnt - '1';
 			end if;
 
-			if raw_bit_clk_cnt = 0 then
-				raw_bit_clk_en <= '1';
-				raw_bit_clk_cnt := raw_bit_clk_div;
-			else
-				raw_bit_clk_cnt := raw_bit_clk_cnt - '1';
-			end if;
-
-			if ((byte_in_n = '0' and raw = '0') or (byte_in_n_raw = '0' and raw = '1')) and ram_ready = '1' and mounted = '1' then
+			if byte_in_n = '0' and raw = '0' and ram_ready = '1' and mounted = '1' then
 				if bit_clk_cnt > X"10" and bit_clk_cnt < X"5E" then
-					byte_n <= '0';
+					byte_n_d64 <= '0';
 				end if;
 			end if;
 		end if;
@@ -252,60 +255,123 @@ begin
 	end if;
 end process;
 
-sync_in_n_raw <= '0' when shift_reg(17 downto 8) = "11"&x"FF" and raw_track_len /= 0 and mode = '1' else '1';
+-- ===================================================================== G64 ===
+-- Disk side: the track buffer holds the G64 track (length at 0-1, data from 2).
+-- Bits leave it at len*8 bits per revolution (an accumulator, no divider), so a
+-- track plays at the density it was mastered at, whatever the speed zone.
+-- Drive side: a 16 MHz counter preset to the drive's density (13-16 counts per
+-- quarter bit cell) is restarted by every flux transition; four of its periods
+-- make one bit cell, the first after a transition reads '1', the others '0'
+-- (the 1541 read clock, UE7/UF4). Sync = ten '1' bits; BYTE READY after eight
+-- bits, low for 8 us, with the byte latched as VIA 2 does (ACR latch on CA1). Writes go to the track at the drive's own byte rate.
 
--- G64 handling
-raw_read_write_process : process(clk32)
+sync_in_n_raw <= '0' when rd_shift = "1111111111" and mode = '1' else '1';
+flux <= mode and raw_tick and (mem_shift(7) or (weak and noise(0) and noise(3) and noise(9)));
+
+raw_stream : process(clk32)
+	variable bits : unsigned(15 downto 0);
+	variable acc  : unsigned(22 downto 0);
 begin
 	if rising_edge(clk32) then
+		tick16 <= not tick16;
 		raw_byte_we <= '0';
-		if mtr = '0' or mounted = '0' or raw = '0' then
-			raw_byte_cnt <= '0'&x"202";
-			synced_bit_cnt <= "000";
-			raw_bit_cnt <= "000";
-			byte_in_n_raw <= '1';
-			shift_reg <= (others => '0');
+		noise <= noise(14 downto 0) & (noise(15) xor noise(13) xor noise(12) xor noise(10));
+
+		-- disk bit cells
+		if raw_track_len = 0 then
+			bits := to_unsigned(7692 * 8, 16);        -- no track here: zone 3 rate, no data
 		else
-			if bit_clk_en = '1' then
-				byte_in_n_raw <= '1';
-				shift_reg(17 downto 8) <= shift_reg(16 downto 7);
+			bits := unsigned(raw_track_len(12 downto 0)) & "000";
+		end if;
+		acc := raw_acc + bits;
+		raw_tick <= '0';
+		if acc >= REV_CLKS then
+			acc := acc - REV_CLKS;
+			raw_tick <= mtr;
+		end if;
+		raw_acc <= acc;
 
-				if shift_reg(10 downto 7) /= "0000" or lfsr(0) = '1' then
-					-- not weak GCR (or randomly shift and insert '1' if weak)
-					if shift_reg(10 downto 7) = "0000" then
-						shift_reg(8) <= '1';
-					end if;
-					if synced_bit_cnt = "111" then
-						byte_in_n_raw <= '0';
-						raw_byte_in <= shift_reg(15 downto 8);
-					end if;
-
-					synced_bit_cnt <= synced_bit_cnt + 1;
-				end if;
-
-				if sync_in_n_raw = '0' or ram_ready = '0' or raw_track_len = 0 then
-					synced_bit_cnt <= "000";
-				end if;
-			end if;
-
-			if raw_bit_clk_en = '1' then
-				raw_bit_cnt <= raw_bit_cnt + '1';
-				if raw_bit_cnt = 0 then
-					shift_reg(7 downto 0) <= ram_do;
+		if raw_tick = '1' then
+			zero_hist <= zero_hist(3 downto 0) & mem_shift(7);
+			if zero_hist = "00000" then weak <= '1'; else weak <= '0'; end if;
+			mem_bit_cnt <= mem_bit_cnt + 1;
+			if mem_bit_cnt = 0 then
+				if ram_ready = '1' and raw_track_len /= 0 then
+					mem_shift <= ram_do;
 				else
-					shift_reg(7 downto 0) <= shift_reg(6 downto 0) & '0';
+					mem_shift <= (others => '0');
 				end if;
-
-				if raw_bit_cnt = "111" then
-					if raw_track_len /= 0 then
-						raw_byte_we <= not mode;
-					end if;
+				if mode = '1' then                    -- reading: the disk turns under the head
 					raw_byte_cnt <= raw_byte_cnt + 1;
-					if raw_byte_cnt >= raw_track_len + 1 and raw_track_len /= 0 then
-						raw_byte_cnt <= '0'&x"002";
+					if raw_byte_cnt >= raw_track_len + 1 then
+						raw_byte_cnt <= '0' & x"002";
 					end if;
 				end if;
+			else
+				mem_shift <= mem_shift(6 downto 0) & '0';
 			end if;
+		end if;
+
+		-- 1541 read clock
+		rd_pulse <= '0';
+		if flux = '1' then
+			cnt16 <= "00" & unsigned(freq);
+			sampl <= (others => '0');
+		elsif tick16 = '1' then
+			if cnt16 = 15 then
+				cnt16 <= "00" & unsigned(freq);
+				if sampl(1 downto 0) = "01" then
+					rd_pulse <= '1';
+				end if;
+				sampl <= sampl + 1;
+			else
+				cnt16 <= cnt16 + 1;
+			end if;
+		end if;
+
+		if rd_pulse = '1' then
+			rd_shift <= rd_shift(8 downto 0) & (sampl(3) nor sampl(2));
+			rd_bit_cnt <= rd_bit_cnt + 1;
+		end if;
+		if sync_in_n_raw = '0' then
+			rd_bit_cnt <= "000";
+		end if;
+
+		-- BYTE READY and writes, at the drive's byte boundaries
+		phase_d <= not sampl(1);
+		if rd_bit_cnt = "111" and sampl(1) = '0' and phase_d = '0' then
+			raw_byte_n <= '0';
+			raw_latch <= rd_shift(7 downto 0);        -- the drive ROM latches port A on BYTE READY
+			raw_rdy_cnt <= to_unsigned(127, 7);
+			if mode = '0' then                        -- writing: one byte per byte time
+				if raw_wr_skip = '1' then
+					raw_wr_skip <= '0';
+				elsif ram_ready = '1' and raw_track_len /= 0 then
+					raw_byte_we <= '1';
+				end if;
+				raw_adv <= '1';
+				mem_bit_cnt <= "000";
+			end if;
+		elsif raw_rdy_cnt = 0 then
+			raw_byte_n <= '1';
+		elsif tick16 = '1' then
+			raw_rdy_cnt <= raw_rdy_cnt - 1;
+		end if;
+		if raw_adv = '1' then                         -- the cycle after the write strobe
+			raw_adv <= '0';
+			raw_byte_cnt <= raw_byte_cnt + 1;
+			if raw_byte_cnt >= raw_track_len + 1 then
+				raw_byte_cnt <= '0' & x"002";
+			end if;
+		end if;
+		if mode = '1' then
+			raw_wr_skip <= '1';                       -- the first byte time after a switch to write
+		end if;
+
+		if mounted = '0' or raw = '0' then
+			raw_byte_cnt <= '0' & x"202";
+			mem_bit_cnt <= "000";
+			raw_byte_n <= '1';
 		end if;
 	end if;
 end process;
@@ -418,6 +484,22 @@ begin
 
 			if bit_cnt = X"7" then
 				byte_in <= gcr_byte(6 downto 0) & gcr_bit;
+			end if;
+
+			-- write mode: start the GCR groups again at the first byte after a sync
+			-- (two or more $FF bytes), as a read head would, so that the decode does
+			-- not depend on how many sync bytes the drive ROM writes (1541 and 1571
+			-- write loops differ)
+			if mode = '0' and bit_cnt = X"7" then
+				if gcr_byte_out = X"FF" then wr_ff_prev <= '1'; else wr_ff_prev <= '0'; end if;
+				if gcr_byte_out = X"FF" and wr_ff_prev = '1' then
+					byte_cnt       <= (others => '0');
+					nibble         <= '0';
+					gcr_bit_cnt    <= (others => '0');
+					data_cks       <= (others => '0');
+					autorise_write <= '0';
+					autorise_count <= '0';
+				end if;
 			end if;
 
 			-- serialise/convert byte to floppy (ram)				
