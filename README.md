@@ -52,12 +52,17 @@ Chameleon C64 core, use c64-chameleon64.
 - A CPU write to `$00`/`$01` goes to the 6510's port, and RAM at `$0000`/`$0001` gets the VIC-II's
   phi1 byte, as on a real C64 (the 6510 leaves the data bus floating for these writes). The C64's RAM
   is in SDRAM here, so the core stores the Kawari's last fetch (since v0.33, issue #1).
+- **USB disk and G64** (since v0.35): a PC can mount a D64 or G64 image in the internal 1541 over USB
+  and save it back ([ChamGUI](https://github.com/omnicron-c64/open-source-chameleon-tools), or `chaco.py disk`). G64 tracks play at their own length and density with
+  the 1541's flux-driven read clock, so V-MAX protected Defender of the Crown loads both sides and runs
+  here too. To make room, the unused TAP player and YPbPr converter are left out (this core never had
+  a tape entry, and the Chameleon has no component output).
 - Blitter speed on hardware (PAL, display on, measured with CIA 2 timers): 32 KB fill 3.4 ms,
   120x120 copy blit 3.3 ms, 100x59 transparent blit 2.3 ms.
 - Co-processor software runs on hardware: the Kawari patched **Super Mario Bros.**
   ([vicii-kawari-smb](https://github.com/randyrossi/vicii-kawari-smb), with its enhanced multicolor title
   screen) at full speed with music, and the Kawari version of **Elite**.
-- The **Kawari test bench** (version 2026-12-11B, 124 cases) passes on a V1 with one skip (`75`, the
+- The **Kawari test bench** (version 2026-12-11B, 124 cases) passes on a V1 (again on v0.35) with one skip (`75`, the
   composite registers this core does not have), including the enhanced sprite cases `76`-`7C`, and
   Randy's `enhspr` test shows correct 3-plane sprites over text and both bitmap pages.
 
@@ -146,7 +151,8 @@ timing-sensitive program runs - the debug reads disturb its bus accesses.
 
 [ChamGUI](https://github.com/omnicron-c64/open-source-chameleon-tools) (Python, Windows/Linux) runs
 programs, inserts cartridges over USB and has a monitor with breakpoints and read/write watches
-for this core; a stopped CPU also stops its accesses to the real C64 bus.
+for this core; a stopped CPU also stops its accesses to the real C64 bus. Its disk row mounts D64 and
+G64 images in drive 8 over USB (debug window `$B0-$BF`).
 
 ---
 
@@ -189,6 +195,18 @@ plus Ultimate 64-style extras.
   (fixes: cartridge SDRAM requests limited to C64 slots, Ultimax write protection from upstream MiSTer,
   SID bus-latch decay so `$D600` reads `$00` on a C64).
 - **Empty drive** behaves like a real 1541 (no SYNC) - `74, DRIVE NOT READY`.
+- **USB disk** (since v0.35): a PC can put a D64 or G64 image into the internal 1541 over USB, with no
+  SD card involved, and save the changed image back. [ChamGUI](https://github.com/omnicron-c64/open-source-chameleon-tools) has a disk row for it (Mount, Eject,
+  Save, `LOAD"$"`, read-only); `chaco.py disk mount|eject|status|save` does the same from the command line.
+  The image stays mounted across resets and cartridge changes; a mount from the OSD takes the drive back.
+- **G64 images behave like a real disk** (since v0.35): each track turns at its own length and bit
+  density, and the drive's read clock restarts on every flux transition, as the 1541's own read
+  electronics do; long runs of zero bits read back as random weak bits. Tested with copy-protected
+  originals: Defender of the Crown (V-MAX, both sides) and a half-track protected KryoFlux dump load and
+  run, and Edge of Disgrace notices its disk swap over USB. Written G64 data goes back into the track at
+  the drive's own rate.
+- **Disk writes** no longer depend on how many sync bytes the drive ROM writes before a block (since v0.35).
+  Formatting (`HEADER`/`N:`) still does not work: the drive model cannot write whole tracks.
 - **CIA interrupt timing** passes VICE `dd0dtest` in both CIA modes - see below.
 - **Buttons**: left = menu, middle = cartridge freeze, right = C64 reset (keeps settings and mounted disk),
   middle + right held = back to the Chameleon menu (slot 0).
@@ -200,6 +218,9 @@ plus Ultimate 64-style extras.
   - `$80-$9F` (ChamGUI uses `$880`): USB monitor - breakpoints, read/write watches, break/run/step,
     registers; `$A0-$AF` (`$8A0`): USB download port - cartridges, PRG and REU images through the
     core's own loader, detach, and the cartridge bank in use; file bytes at `$1000-$1FFF`.
+    `$B0-$BF`: USB disk - mount, eject, state and the last block served; the image itself is in SDRAM
+    at `0x800000` (1 MB). Don't read C64 memory over USB while a fast loader runs: the reads can upset
+    its timing.
     [ChamGUI](https://github.com/omnicron-c64/open-source-chameleon-tools) uses both; the registers
     are in its README.
   - **flash only after `chacocmd --start 0`**, with the SD card removed
