@@ -130,11 +130,13 @@ drive off.
 ## Building
 
 Follow the c64-chameleon64 steps under *Building* below (DeMiSTify checkout and patches, submodules and
-the `mist-modules` patch), then compile the Chameleon project with Quartus II 13.1:
+the `mist-modules` patch). This core also needs the `c64_reset_out` input in DeMiSTify's
+`chameleon_io.vhd` (it resets the C64's own SID and CIAs from the reset button), so apply one more patch
+before `make`:
 
 ```
-cd chameleon64
-quartus_sh --flow compile c64_chameleon64
+git -C ../DeMiSTify/Board/chameleon-modules apply ../../../kawari-chameleon64/patches/chameleon-modules-reset-out.patch
+make BOARDS=chameleon64 firmware init compile
 ```
 
 (`chameleon64/build.sh` does the same on the author's build machine. The V2 project is in

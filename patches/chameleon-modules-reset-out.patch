@@ -1,0 +1,44 @@
+From d6bc4ac86b911d98546716d8bbf889d438c60217 Mon Sep 17 00:00:00 2001
+From: omnicron-c64 <omnicron-c64@users.noreply.github.com>
+Date: Sun, 6 Dec 2026 15:47:23 -0700
+Subject: [PATCH] chameleon_io: c64_reset_out input to pull the cartridge-port
+ reset low
+
+Optional input (default '0', so existing cores are unchanged). When set,
+the C64 /RESET line is pulled low through CPLD mux register 6h, the same
+way the FPGA reset already does at start-up. Lets a cartridge-mode core
+reset the C64's own chips (SID, CIAs) from its reset button.
+---
+ chameleon_io.vhd | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/chameleon_io.vhd b/chameleon_io.vhd
+index b504c19..2d5e129 100644
+--- a/chameleon_io.vhd
++++ b/chameleon_io.vhd
+@@ -89,6 +89,8 @@
+ -- c64_reset       - When set the reset is pending (line is pulled low) on the cartridge port.
+ --                   As "reset_ext" is masked to prevent endless reset.
+ --                   This signal can be used for RRNET pull-up detection instead.
++-- c64_reset_out   - When set, pull the cartridge-port reset line low (as at FPGA reset),
++--                   so the C64's own chips (SID, CIAs) are reset too. Default '0'.
+ -- c64_irq_n       - Status of the C64 IRQ line (cartridge mode only)
+ -- c64_nmi_n       - Status of the C64 NMI line
+ -- c64_ba          - status of the C64 BA line
+@@ -198,6 +200,7 @@ entity chameleon_io is
+ 
+ -- C64 bus
+ 		c64_reset : out std_logic;
++		c64_reset_out : in std_logic := '0';
+ 		c64_irq_n : out std_logic;
+ 		c64_nmi_n : out std_logic;
+ 		c64_ba : out std_logic;
+@@ -902,7 +905,7 @@ begin
+ 						spi_raw_ack <= spi_raw_req;
+ 					end if;
+ 				when MUX_NMIIRQ1 | MUX_NMIIRQ2=>
+-					mux_d_reg <= "110" & (not reset);
++					mux_d_reg <= "110" & (not (reset or c64_reset_out));
+ 					mux_reg <= X"6";
+ 					if enable_docking_irq and (docking_station_loc = '1') then
+ 						mux_d_reg(2) <= docking_irq;
